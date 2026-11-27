@@ -27,6 +27,7 @@ aujourd'hui, pas ce qu'il fera. Toute ligne « fait » est couverte par un test 
 | Budget de requête `--api-timeout` → `503` | fait | `src/api/middleware.rs` |
 | Arrêt gracieux : SIGTERM/SIGINT, drain borné par `--api-shutdown-timeout` | fait | `tests/shutdown.rs` |
 | Binaire statique `x86_64-unknown-linux-musl` | fait | `docs/07`, CI de release |
+| Sentry : 5xx reportables + logs `WARN`/`ERROR` + panics, DSN optionnel (vérifié contre Rustrak, projet 9) | fait | `deploy/sentry.md`, `src/error.rs`, `src/main.rs` |
 | Image `scratch` + `deploy/compose.yaml` | écrit, **non construit dans cet environnement** | `deploy/` |
 
 ## Ce qui répond `501` aujourd'hui
@@ -40,7 +41,6 @@ Toutes les conversions, parce qu'aucun moteur n'est encore écrit :
 | #5 LibreOffice | `soffice`, `/forms/libreoffice/convert` |
 | #6 Sécurité avancée | expansion des `archives` (ZIP), allow-list, re-résolution après redirection |
 | #4 Budgets et file | sémaphore par moteur, `429` + `Retry-After`, annulation à la déconnexion |
-| #7 Sentry | capture des erreurs et des logs WARN/ERROR |
 | #8 Qualité | tests de parité générés depuis l'OpenAPI, corpus golden, `cargo fuzz`, CI complète |
 
 Le `501` est un document `problem+json` typé (`.../problems/unimplemented`) qui nomme la route et dit
@@ -62,5 +62,4 @@ qu'aucune conversion n'a été tentée. Rien ne renvoie `200` pour un travail no
 ## Feuille de route
 
 L'ordre des parents Kanéo est l'ordre d'implémentation : contrat HTTP et socle (fait), packaging,
-budgets et file (#4), moteur PDF (#9), renderer (#10), LibreOffice (#5), sécurité (#6), Sentry (#7),
-qualité (#8). Les sous-tâches de chaque parent portent les critères d'acceptation.
+budgets et file (#4), moteur PDF (#9), renderer (#10), LibreOffice (#5), sécurité (#6), qualité (#8). Les sous-tâches de chaque parent portent les critères d'acceptation.

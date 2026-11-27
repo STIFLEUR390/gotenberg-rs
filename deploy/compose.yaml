@@ -23,6 +23,10 @@ services:
       API_MAX_FILE_SIZE: "25MB"
       # Secure by default; set to "false" to restore Gotenberg's permissive behaviour.
       DENY_PRIVATE_IPS: "true"
+      # Sentry / Rustrak. Without a DSN the client is never initialised: nothing leaves.
+      # The DSN is a secret, pass it from the host environment, never commit it.
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
       # Set both to protect every route but /health, /version and /.
       # API_ENABLE_BASIC_AUTH: "true"
       # API_BASIC_AUTH_USERNAME: "gotenberg"

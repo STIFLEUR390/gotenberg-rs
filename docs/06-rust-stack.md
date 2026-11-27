@@ -141,10 +141,11 @@ ULA, re-résolution après redirection, `--download-from-max-redirects`.
 | [`sentry-tracing`](https://crates.io/crates/sentry-tracing) | `0.49.6` | branche `tracing` sur Sentry (WARN/ERROR, breadcrumbs) |
 | [`tracing`](https://crates.io/crates/tracing) / `tracing-subscriber` | `0.1.44` | logs console JSON, `RUST_LOG` |
 
-Pas d'OpenTelemetry, pas de Prometheus, pas de `/metrics`. La rétention de 7 jours est un réglage du projet
-Sentry (voir `deploy/sentry.md`) ; le binaire, lui, n'expose aucune donnée en dehors de sa console et du DSN
-configuré. Les champs sensibles (contenu de fichiers, `Authorization`, cookies) sont explicitement retirés
-avant l'envoi : `before_send` filtre les en-têtes et tronque les URLs.
+Pas d'OpenTelemetry, pas de Prometheus, pas de `/metrics`. La rétention est un réglage serveur de Rustrak
+(voir `deploy/sentry.md`) ; le binaire, lui, n'expose aucune donnée en dehors de sa console et du DSN
+configuré. Rien de sensible n'est joint aux événements : contenu de fichiers, corps de requête,
+`Authorization` et cookies ne sont jamais attachés, `send_default_pii` est à `false`, et les `4xx` comme les
+`501` ne sont pas reportés. Sans feature `logs` ni `metrics` : seuls les événements comptent.
 
 ## Configuration et CLI
 

@@ -24,6 +24,7 @@ One static binary. No Docker required. No Go toolchain. No `chromedp` pin.
 | Headers | `Gotenberg-Trace` echoed or invented, `Gotenberg-Version`, `Gotenberg-Queue-Time`, `Gotenberg-File-Order-Applied` |
 | Auth | HTTP Basic and a static bearer token; `/`, `/health`, `/version` stay public |
 | Lifecycle | `--api-root-path`, environment overrides flags, SIGTERM/SIGINT drain bounded by `--api-shutdown-timeout` |
+| Telemetry | Sentry (Rustrak) when `SENTRY_DSN` is set: one event per reportable `5xx`, `WARN`/`ERROR` logs, panics — never `4xx`, `501`, bodies or headers |
 
 Every conversion (`/forms/pdf/*`, `/forms/chromium/*`, `/forms/libreoffice/convert`) answers:
 
@@ -82,6 +83,16 @@ Every flag has an environment twin and **the environment wins over the flag**, a
 | `--api-bearer-token` | `API_BEARER_TOKEN` | — | require `Authorization: Bearer <token>` |
 | `--deny-private-ips` | `DENY_PRIVATE_IPS` | `true` | refuse private/loopback `downloadFrom` targets |
 | `--download-from-max-redirects` | `DOWNLOAD_FROM_MAX_REDIRECTS` | `0` | redirects followed while downloading |
+| `--sentry-dsn` | `SENTRY_DSN` | — | Sentry/Rustrak DSN; unset ⇒ no telemetry leaves |
+| `--sentry-environment` | `SENTRY_ENVIRONMENT` | `production` | Sentry `environment` tag |
+| `--sentry-release` | `SENTRY_RELEASE` | `gotenberg-rs@<version>` | Sentry `release` tag |
+
+### Telemetry is opt-in
+
+No DSN, no client: nothing leaves the process. With `SENTRY_DSN` set, a `5xx` becomes one event (status,
+error detail, `Gotenberg-Trace` tag), `WARN`/`ERROR` logs and panics are captured. `4xx` and the `501` of
+not-yet-built engines are deliberately **not** reported — otherwise every conversion would bury real
+failures. Details and retention in [`deploy/sentry.md`](deploy/sentry.md).
 
 ## Why another Gotenberg
 

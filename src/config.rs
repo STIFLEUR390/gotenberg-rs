@@ -95,6 +95,18 @@ pub struct Config {
     /// Redirects followed while downloading; `0` follows none.
     #[arg(long = "download-from-max-redirects", default_value_t = 0)]
     pub download_from_max_redirects: usize,
+
+    /// Sentry DSN. Without it, no telemetry leaves the process.
+    #[arg(long = "sentry-dsn")]
+    pub sentry_dsn: Option<String>,
+
+    /// Environment tag attached to every Sentry event.
+    #[arg(long = "sentry-environment", default_value = "production")]
+    pub sentry_environment: String,
+
+    /// Release tag attached to every Sentry event; defaults to `gotenberg-rs@<version>`.
+    #[arg(long = "sentry-release")]
+    pub sentry_release: Option<String>,
 }
 
 impl Config {
@@ -153,6 +165,15 @@ impl Config {
         if let Some(v) = env("DENY_PRIVATE_IPS")? {
             self.deny_private_ips = parse_bool(&v, "DENY_PRIVATE_IPS")?;
         }
+        if let Some(v) = env("SENTRY_DSN")? {
+            self.sentry_dsn = Some(v);
+        }
+        if let Some(v) = env("SENTRY_ENVIRONMENT")? {
+            self.sentry_environment = v;
+        }
+        if let Some(v) = env("SENTRY_RELEASE")? {
+            self.sentry_release = Some(v);
+        }
         if let Some(v) = env("DOWNLOAD_FROM_MAX_REDIRECTS")? {
             self.download_from_max_redirects = v.parse().map_err(|_| {
                 Error::Config(format!("DOWNLOAD_FROM_MAX_REDIRECTS='{v}' is not a number"))
@@ -197,6 +218,13 @@ impl Config {
 
     pub fn version() -> &'static str {
         env!("CARGO_PKG_VERSION")
+    }
+
+    /// Release reported to Sentry: the configured one, or `gotenberg-rs@<version>`.
+    pub fn sentry_release(&self) -> String {
+        self.sentry_release
+            .clone()
+            .unwrap_or_else(|| format!("gotenberg-rs@{}", Self::version()))
     }
 
     /// True when any authentication is configured.
@@ -260,6 +288,20 @@ mod tests {
         config.api_basic_auth_username = Some("u".into());
         config.api_basic_auth_password = Some("p".into());
         assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn sentry_is_opt_in_and_has_a_default_release() {
+        let mut config = Config::parse_from(["gotenberg-rs"]);
+        assert!(config.sentry_dsn.is_none());
+        assert_eq!(config.sentry_environment, "production");
+        assert_eq!(
+            config.sentry_release(),
+            format!("gotenberg-rs@{}", Config::version())
+        );
+        config.sentry_dsn = Some("https://key@sentry.example.com/1".into());
+        config.sentry_release = Some("api@42".into());
+        assert_eq!(config.sentry_release(), "api@42");
     }
 
     #[test]

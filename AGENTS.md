@@ -77,9 +77,10 @@ docs/reference/     vendored Gotenberg 9 OpenAPI, source of truth for the surfac
 ## Rust conventions
 
 - Edition 2024, `axum` + `tokio`. Two dependency gotchas: `axum` needs its `multipart` feature, and
-  `reqwest` 0.13 uses feature `rustls` (0.12's `rustls-tls` does not exist). `lopdf`, `chromiumoxide`
-  and `sentry` are the documented plan in `docs/06` but are **not dependencies yet**. A new dependency
-  gets one line in `docs/06` saying why the existing crates cannot do the job.
+  `reqwest` 0.13 uses feature `rustls` (0.12's `rustls-tls` does not exist). `sentry` and
+  `sentry-tracing` are real dependencies (DSN from `SENTRY_DSN`/`--sentry-dsn`, never in the repo);
+  `lopdf` and `chromiumoxide` are the documented plan in `docs/06` but are **not dependencies yet**. A
+  new dependency gets one line in `docs/06` saying why the existing crates cannot do the job.
 - No `unwrap`/`expect`/`unreachable!`/`panic!` on the request path: every failure is a typed `Error`
   mapped to a status code. Panics are caught by `CatchPanicLayer` and become `500`.
 - CPU-bound work (ZIP now, PDF later) runs in `spawn_blocking`, never on the async reactor.
@@ -88,6 +89,10 @@ docs/reference/     vendored Gotenberg 9 OpenAPI, source of truth for the surfac
   using the same parser as the flag. `tests/shutdown.rs` proves the precedence on the real binary.
 - Errors: `thiserror` enum in `src/error.rs`; `detail` keeps the Gotenberg wording verbatim, the status
   comes from `Error::status()`.
+- Observability: Sentry only, never metrics. `error::response` reports a 5xx once (`should_report`);
+  `501` must **never** be reported — it is the declared state of an unbuilt engine, and reporting it
+  would bury real failures. Logs reach Sentry only at `WARN`/`ERROR`, and no request body, file content
+  or `Authorization` header is ever attached. Details: `deploy/sentry.md`.
 
 ## Compatibility invariants
 

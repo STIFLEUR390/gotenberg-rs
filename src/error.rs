@@ -130,6 +130,37 @@ impl Error {
     }
 }
 
+/// A 5xx is an incident worth a Sentry event; `501` is not. It is the declared state of a
+/// route whose engine is not written yet, and reporting it would bury real failures under
+/// one event per conversion request.
+fn should_report(error: &Error) -> bool {
+    error.status().is_server_error() && !matches!(error, Error::Unimplemented(_))
+}
+
+/// Sends one event per reportable 5xx: status, a stable title, the detail and the
+/// correlation id. Never the request body, never an authorization header — those are not
+/// even in scope here.
+fn report(error: &Error, trace: Option<&str>) {
+    let status = error.status();
+    let mut event = sentry::protocol::Event {
+        level: sentry::Level::Error,
+        message: Some(format!("HTTP {}: {}", status.as_u16(), error.title())),
+        ..Default::default()
+    };
+    event
+        .tags
+        .insert("http.status".to_string(), status.as_u16().to_string());
+    if let Some(trace) = trace {
+        event
+            .tags
+            .insert("gotenberg.trace".to_string(), trace.to_string());
+    }
+    event
+        .extra
+        .insert("detail".to_string(), error.detail().into());
+    sentry::capture_event(event);
+}
+
 #[derive(Debug, Serialize)]
 struct Problem {
     #[serde(rename = "type")]
@@ -158,6 +189,9 @@ pub fn response(error: &Error, headers: &HeaderMap) -> Response {
         .get("Gotenberg-Trace")
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
+    if should_report(error) {
+        report(error, trace.as_deref());
+    }
     if wants_plain_text(headers) {
         return (
             status,
@@ -264,6 +298,28 @@ mod tests {
         assert!(!wants_plain_text(&headers_with_accept(
             "text/plain, application/json"
         )));
+    }
+
+    #[test]
+    fn unimplemented_routes_never_reach_sentry() {
+        assert!(!should_report(&Error::Unimplemented("not built".into())));
+        assert!(should_report(&Error::Internal("boom".into())));
+        assert!(should_report(&Error::Timeout("too slow".into())));
+        assert!(!should_report(&Error::BadRequest("nope".into())));
+    }
+
+    #[tokio::test]
+    async fn a_500_is_reported_without_a_sentry_client_and_stays_typed() {
+        // No `sentry::init` in tests: `capture_event` must be a harmless no-op.
+        let error = Error::Internal("boom".into());
+        let mut headers = HeaderMap::new();
+        headers.insert("Gotenberg-Trace", "trace-1".parse().unwrap());
+        let response = response(&error, &headers);
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "application/problem+json"
+        );
     }
 
     #[test]

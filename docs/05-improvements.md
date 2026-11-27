@@ -140,12 +140,15 @@ dans un ZIP (`pkg/modules/api/context.go:919`). Ici :
 
 Pas de stack OpenTelemetry / Prometheus / Grafana à exploiter. Un seul tuyau, celui de l'équipe :
 
-- **Sentry** (`sentry` + `sentry-tracing`) capture les erreurs (panic, 5xx, échec de stage) et les logs
-  `WARN`/`ERROR`, avec le `Gotenberg-Trace` comme tag et l'URL de requête comme contexte (jamais le contenu
-  des fichiers ni les en-têtes d'authentification).
-- Rétention **7 jours** : `--sentry-dsn`, `--sentry-environment`, `--sentry-release` ; la purge à 7 jours est
-  un réglage du projet Sentry (self-hosted : cron de nettoyage), documentée dans `deploy/sentry.md`.
-- Sans DSN, aucune télémétrie ne sort : le binaire ne téléphone pas.
+- **Sentry** (`sentry` + `sentry-tracing`) capture un événement par **5xx reportable** (statut, titre
+  stable, `detail`, tags `http.status` et `gotenberg.trace`) et les logs `WARN`/`ERROR` ; les panics
+  passent aussi par `sentry-panic`. Les `4xx` et les **`501` ne partent pas** : `501` est l'état déclaré
+  d'une route sans moteur, l'envoyer noierait les vraies pannes. Jamais le contenu des fichiers, le corps
+  des requêtes, `Authorization` ou les cookies (`send_default_pii = false`).
+- `--sentry-dsn`, `--sentry-environment`, `--sentry-release` (et leurs jumeaux d'environnement). Rétention
+  **7 jours** visée : c'est un réglage serveur de Rustrak, pas du binaire — état réel et raison de ne pas
+  y toucher dans `deploy/sentry.md` (Kanéo #33).
+- Sans DSN, le client n'est jamais initialisé : le binaire ne téléphone pas.
 - `/debug` reste un endpoint de diagnostic local (versions des moteurs, flags effectifs), pas un export de
   métriques.
 
