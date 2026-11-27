@@ -3,116 +3,129 @@
 A document-to-PDF engine written in Rust, with an HTTP API compatible with
 [Gotenberg 9](https://gotenberg.dev): same routes, same form fields, same headers, same status codes.
 
-One static binary. No Docker required. No Go toolchain. No `chromedp` pin. PDF work in pure Rust
-(`lopdf`), HTML/URL rendering over CDP with [Obscura](https://github.com/h4ckf0r0day/obscura) by default,
-Chromium when you need it, LibreOffice only if you ask for it.
+One static binary. No Docker required. No Go toolchain. No `chromedp` pin.
 
-> **Status: specification.** The design is complete and lives in [`docs/`](docs/); the implementation is
-> next. Nothing in this repository claims to work yet except the documents that describe it. Watch the
-> repository or open an issue if you want to follow along.
+> **Status: HTTP skeleton, no engine yet.** The routes, the multipart contract, the error model,
+> authentication, `downloadFrom`, the output rules and the server lifecycle work and are tested.
+> Every conversion answers `501` with a typed problem document, because the PDF engine, the
+> renderer and the LibreOffice driver are not written. [`docs/07-parity-and-roadmap.md`](docs/07-parity-and-roadmap.md)
+> is the exact inventory, and the README below only describes what runs today.
 
-## Why
+## What works today
+
+| | |
+|---|---|
+| System routes | `GET /`, `GET`/`HEAD /health`, `GET /version`, `GET /debug` (opt-in) |
+| Form routes | the 43 `POST /forms/...` operations of the contract are registered, with their exact field lists |
+| Multipart | streamed to disk, per-body and per-file limits, unknown field → `400`, missing field → `400` |
+| Errors | RFC 9457 `application/problem+json` carrying the Gotenberg text in `detail`; `Accept: text/plain` returns that text alone |
+| Outputs | one file served as is, several zipped once, `Content-Disposition` with `filename` + `filename*`, `Gotenberg-Output-Filename` honoured |
+| `downloadFrom` | single URL or JSON list, per-entry headers, redirects checked hop by hop, private addresses refused by default |
+| Headers | `Gotenberg-Trace` echoed or invented, `Gotenberg-Version`, `Gotenberg-Queue-Time`, `Gotenberg-File-Order-Applied` |
+| Auth | HTTP Basic and a static bearer token; `/`, `/health`, `/version` stay public |
+| Lifecycle | `--api-root-path`, environment overrides flags, SIGTERM/SIGINT drain bounded by `--api-shutdown-timeout` |
+
+Every conversion (`/forms/pdf/*`, `/forms/chromium/*`, `/forms/libreoffice/convert`) answers:
+
+```
+HTTP/1.1 501 Not Implemented
+Content-Type: application/problem+json
+
+{"type":"https://gotenberg.rs/problems/unimplemented","title":"Not implemented","status":501,
+ "detail":"/forms/pdf/merge is part of the Gotenberg 9 contract, but its engine is not implemented ..."}
+```
+
+Nothing returns `200` for work it did not do.
+
+## Run it
+
+```bash
+cargo build --release
+./target/release/gotenberg-rs --api-port 3000
+
+curl -s localhost:3000/health
+curl -s -X POST localhost:3000/forms/pdf/merge -F files=@a.pdf -F files=@b.pdf
+```
+
+Static build (the documented deployment target):
+
+```bash
+rustup target add x86_64-unknown-linux-musl
+sudo apt install musl-tools          # aws-lc-sys/ring compile C for musl
+cargo build --release --target x86_64-unknown-linux-musl
+```
+
+Container, on an empty `scratch` image (CA bundle and a writable `/tmp` only):
+
+```bash
+docker compose -f deploy/compose.yaml up --build
+```
+
+## Configuration
+
+Every flag has an environment twin and **the environment wins over the flag**, as in Gotenberg.
+
+| Flag | Env | Default | Meaning |
+|---|---|---|---|
+| `--api-port` | `API_PORT` | `3000` | listen port |
+| `--api-bind-ip` | `API_BIND_IP` | `0.0.0.0` | listen address |
+| `--api-root-path` | `API_ROOT_PATH` | `/` | prefix for every route |
+| `--api-timeout` | `API_TIMEOUT` | `30s` | per-request budget → `503` |
+| `--api-body-limit` | `API_BODY_LIMIT` | `50MB` | largest request body → `413` |
+| `--api-max-file-size` | `API_MAX_FILE_SIZE` | `25MB` | largest single file → `413` |
+| `--api-correlation-id-header` | `API_CORRELATION_ID_HEADER` | `Gotenberg-Trace` | correlation header name |
+| `--api-shutdown-timeout` | `API_SHUTDOWN_TIMEOUT` | `10s` | drain budget after SIGTERM |
+| `--api-enable-debug-route` | `API_ENABLE_DEBUG_ROUTE` | `false` | serve `GET /debug` |
+| `--api-enable-basic-auth` | `API_ENABLE_BASIC_AUTH` | `false` | require Basic credentials |
+| `--api-basic-auth-username` | `API_BASIC_AUTH_USERNAME` | — | Basic username |
+| `--api-basic-auth-password` | `API_BASIC_AUTH_PASSWORD` | — | Basic password |
+| `--api-bearer-token` | `API_BEARER_TOKEN` | — | require `Authorization: Bearer <token>` |
+| `--deny-private-ips` | `DENY_PRIVATE_IPS` | `true` | refuse private/loopback `downloadFrom` targets |
+| `--download-from-max-redirects` | `DOWNLOAD_FROM_MAX_REDIRECTS` | `0` | redirects followed while downloading |
+
+## Why another Gotenberg
 
 Gotenberg is a good product with a heavy deployment story: three engines, three failure modes, an image
-around 1 GB, a Go module that pins `chromedp` (and breaks its build when Chrome ships), native PDF/A and
-signature flags whose result is not verified, and a per-memory-limit watchdog that kills every in-flight
+around 1 GB, a Go module that pins `chromedp`, and a per-memory-limit watchdog that kills every in-flight
 conversion when one request eats too much RAM.
 
-`gotenberg-rs` keeps the contract that makes Gotenberg useful — `POST /forms/pdf/pipe`,
-`POST /forms/chromium/convert/html`, `Gotenberg-Trace`, `Gotenberg-Output-Filename`, archives, `401`,
-`409` for unknown downloads, `429` when the queue is full, `422` for locked PDFs — and replaces the
-implementation: one typed execution path, one process, per-request budgets, real cancellation, and a
-renderer that fits in 70 MB.
-
-## What changes
+`gotenberg-rs` keeps the contract that makes Gotenberg useful and replaces the implementation: one typed
+execution path, one process, per-request budgets, real cancellation, and a renderer that fits in 70 MB.
 
 | | Gotenberg 9 | gotenberg-rs |
 |---|---|---|
-| PDF engine | `litho` (Go) | `lopdf` (Rust), fuzzed |
-| HTML engine | Chromium only, ~300 MB | **Obscura** by default (~70 MB, ~30 MB RAM), Chrome opt-in |
-| Office engine | LibreOffice + LibreOfficeKit, always on | `soffice` subprocess, optional, 404 when absent |
-| Binary | Go + external engines | one static musl binary (`cargo install`, no Docker) |
-| Memory limit | global, kills the shared engine | per-request budget |
-| Queue | global, unbounded by default | bounded, `429` + `Retry-After` + `Gotenberg-Queue-Time` |
-| Errors | `text/plain` | `application/problem+json` + the original Gotenberg text in `detail` |
-| Page ranges | space-separated string | JSON array, same grammar, both accepted |
-| File order | alphabetical | upload order, `Gotenberg-File-Order: alnum` for compatibility |
-| Telemetry | OpenTelemetry push, no `/metrics` | Sentry only (errors + logs, 7-day retention), no metrics stack |
-| Stages | per-route handlers + `native*` duplicates | one `Stage` enum, one executor, verbs and `native*` both translated |
+| PDF engine | `litho` (Go) | `lopdf` (Rust), fuzzed — *not written yet* |
+| HTML engine | Chromium only, ~300 MB | **Obscura** by default (~70 MB), Chrome opt-in — *not written yet* |
+| Office engine | LibreOffice + LibreOfficeKit, always on | `soffice` subprocess, optional, `404` when absent — *not written yet* |
+| Binary | Go + external engines | one static musl binary |
+| Errors | `text/plain` | `application/problem+json` + the Gotenberg text in `detail` |
+| File order | alphabetical always | upload order, `Gotenberg-File-Order: alnum` for compatibility |
+| Telemetry | OpenTelemetry push, no `/metrics` | Sentry only (planned, #7) |
 
-The full list of 16 improvements and their status is in
-[`docs/05-improvements.md`](docs/05-improvements.md); the 15 concrete defects it fixes are in
-[`docs/04-limits.md`](docs/04-limits.md).
+The 16 targeted improvements and their status are in [`docs/05-improvements.md`](docs/05-improvements.md);
+the defects they answer are in [`docs/04-limits.md`](docs/04-limits.md).
 
 ## Documents
 
 | File | Content |
 |---|---|
-| [`docs/01-gotenberg-overview.md`](docs/01-gotenberg-overview.md) | What Gotenberg is, its three engines, its variants, its ecosystem |
-| [`docs/02-api-reference.md`](docs/02-api-reference.md) | Complete route/field/header/status reference, the 24 PDF stages, ordering rules |
-| [`docs/03-go-architecture.md`](docs/03-go-architecture.md) | How the Go implementation is built, and its translation to Rust |
+| [`docs/02-api-reference.md`](docs/02-api-reference.md) | Route/field/header/status reference, the 24 PDF stages, ordering rules, our five deliberate deviations |
 | [`docs/04-limits.md`](docs/04-limits.md) | The 15 defects found in the current implementation |
 | [`docs/05-improvements.md`](docs/05-improvements.md) | The 16 targeted improvements, each mapped to a limitation |
 | [`docs/06-rust-stack.md`](docs/06-rust-stack.md) | Crates chosen, versions, and why the alternatives were rejected |
-| [`docs/reference/openapi-gotenberg-9.yaml`](docs/reference/openapi-gotenberg-9.yaml) | The upstream OpenAPI 3.1 spec, vendored (48 operations) |
+| [`docs/07-parity-and-roadmap.md`](docs/07-parity-and-roadmap.md) | **What runs today**, what answers `501`, and in which order the rest lands |
+| [`docs/reference/openapi-gotenberg-9.yaml`](docs/reference/openapi-gotenberg-9.yaml) | The upstream OpenAPI 3.1 spec, vendored |
 
-## Planned API surface
-
-Everything Gotenberg 9 exposes, minus what would be a lie:
-
-```
-GET  /health   GET /version   GET /debug
-POST /forms/pdf/merge        /split      /convert      /rotate      /flatten
-     /forms/pdf/remove        /stamp      /watermark    /metadata    /read-metadata
-     /forms/pdf/optimize      /encrypt    /decrypt      /uncompress  /compress
-     /forms/pdf/embed         /bookmarks  /extract-text /extract-images
-     /forms/pdf/pipe
-POST /forms/chromium/convert/{url,html,markdown}      /screenshot/{url,html,markdown}
-POST /forms/libreoffice/convert
-```
-
-`pdfa`, `remediate` (beyond header maintenance) and `sign` answer `501` with a typed reason instead of
-pretending: PDF/A conformance needs a validator (veraPDF), PAdES signing needs an RFC 3161 timestamp
-authority. Documented in [`docs/05-improvements.md`](docs/05-improvements.md) §14.
-
-## Compatibility contract
-
-Drop-in for code that already talks to Gotenberg:
-
-- routes and multipart field names;
-- `Gotenberg-Trace`, `Gotenberg-Output-Filename`, `Gotenberg-Webhook-*` headers;
-- archive when several outputs, `Content-Disposition` with both `filename` and `filename*`;
-- `401` / `409` / `422` / `429` semantics, including the "unknown `downloadFrom` ID" case;
-- zero-based `split` names (`<name>_0.pdf`), one-based `render` names (`<name>_1.png`) — Gotenberg's own
-  inconsistency, kept on purpose, documented in [`docs/02-api-reference.md`](docs/02-api-reference.md).
-
-Two deliberate breaks: unknown form fields are rejected (`400`, no silent typo), and `nativePageRanges`
-without a `stages` array keeps working while the stage form is preferred.
-
-## Design decisions in one screen
-
-1. **One execution path.** `native*` flags are translated into stages, then executed by a single
-   `Stage`-driven executor over files. No second implementation, no drift.
-2. **Files, not buffers.** A stage writes a file; the next stage reads it; the previous file is deleted.
-   Output is served from an open file descriptor with `Content-Length`, and unlinked before the response
-   starts, so cancellation cannot leak disk or memory.
-3. **Budgets, not watchdogs.** Body size, per-file size, archive expansion ratio, page count, image pixels,
-   LibreOffice runtime: all enforced per request, before the work, with a `422`/`413` that names the limit.
-4. **Cancellation is real.** A disconnect cancels the token, kills the child process, closes the CDP
-   connection and removes the temporary directory.
-5. **Secure by default.** `--deny-private-ips` on, body and archive limits on, no macros, no `file://`.
-   The permissive mode is one flag away, and the startup log says which mode is active.
-6. **Honest features.** No flag that returns a success code for work it did not do.
-
-## Building (once the implementation lands)
+## Development
 
 ```bash
-cargo install --path .
-gotenberg-rs serve --port 3000 --renderer obscura
+cargo fmt --all
+cargo clippy --all-targets -- -D warnings
+cargo test                     # unit, HTTP contract, process-level shutdown
 ```
 
-`--renderer chrome` falls back to Chromium/Chrome from `PATH`; `--renderer none` disables the HTML routes
-(404, like a Gotenberg image variant without Chromium).
+Tests build the router in memory (`tower::oneshot`) and spawn the real binary for the lifecycle checks.
+No test needs an engine.
 
 ## License
 

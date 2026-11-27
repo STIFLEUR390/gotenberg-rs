@@ -1,0 +1,63 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  binary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Toolchain
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+
+      # Same commands as AGENTS.md: nothing untested is published.
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo build --release --target x86_64-unknown-linux-musl
+
+      - name: Package
+        run: |
+          cd target/x86_64-unknown-linux-musl/release
+          tar czf "gotenberg-rs-${GITHUB_REF_NAME}-x86_64-unknown-linux-musl.tar.gz" gotenberg-rs
+          sha256sum gotenberg-rs-*.tar.gz > SHA256SUMS
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd target/x86_64-unknown-linux-musl/release
+          gh release create "$GITHUB_REF_NAME" --generate-notes \
+            gotenberg-rs-*.tar.gz SHA256SUMS || \
+          gh release upload "$GITHUB_REF_NAME" gotenberg-rs-*.tar.gz SHA256SUMS --clobber
+
+  image:
+    needs: binary
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}:${{ github.ref_name }}
+            ghcr.io/${{ github.repository }}:latest

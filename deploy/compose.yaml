@@ -1,0 +1,38 @@
+# Runs gotenberg-rs the way Gotenberg is usually deployed.
+#
+#   docker compose -f deploy/compose.yaml up --build
+#   curl -s localhost:3000/health
+#
+# Today every conversion route answers 501: no engine is built in yet (see
+# docs/07-parity-and-roadmap.md). The system routes, the form contract, the error model,
+# authentication, downloadFrom and the output rules are live.
+
+services:
+  gotenberg-rs:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: ghcr.io/stifleur390/gotenberg-rs:${GOTENBERG_RS_TAG:-latest}
+    ports:
+      - "3000:3000"
+    environment:
+      API_PORT: "3000"
+      API_BIND_IP: "0.0.0.0"
+      API_TIMEOUT: "30s"
+      API_BODY_LIMIT: "50MB"
+      API_MAX_FILE_SIZE: "25MB"
+      # Secure by default; set to "false" to restore Gotenberg's permissive behaviour.
+      DENY_PRIVATE_IPS: "true"
+      # Set both to protect every route but /health, /version and /.
+      # API_ENABLE_BASIC_AUTH: "true"
+      # API_BASIC_AUTH_USERNAME: "gotenberg"
+      # API_BASIC_AUTH_PASSWORD: "change-me"
+    read_only: true
+    tmpfs:
+      # One temp directory per request; removed when the response body is dropped.
+      - /tmp:size=512m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
