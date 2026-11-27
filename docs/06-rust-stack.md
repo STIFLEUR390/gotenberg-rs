@@ -95,9 +95,22 @@ count et boîte de texte des documents de référence.
 absent, les routes `/forms/libreoffice/*` répondent 404, comme une variante d'image Gotenberg sans
 LibreOffice.
 
-Piste légère pour les documents simples : `pandoc` + `typst` (docx/odt → PDF) coûte ~50 Mo au lieu de
-~500 Mo, au prix de la fidélité de mise en page. Non implémenté en v0.1 ; décrit dans
-`docs/07-parity-and-roadmap.md`.
+### Alternatives pure-Rust évaluées (27/11/2026)
+
+Aucune ne remplace LibreOffice ; la question est de savoir si l'une couvre le cas courant OOXML sans
+sous-processus.
+
+| Piste | Réalité vérifiée |
+|---|---|
+| [`office2pdf`](https://crates.io/crates/office2pdf) `0.11.1` | Apache-2.0. DOCX + XLSX + PPTX → PDF via Typst, PDF/A-2b, polices embarquées, binaires musl statiques publiés. Actif (153★, push du 23/11/2026). **522 crates** dans l'arbre, dont 68 de l'écosystème Typst ; build release musl **> 20 min** sur cette machine. **OOXML uniquement** : ni ODF (`.odt`/`.ods`/`.odp`), ni formats hérités (`.doc`/`.xls`/`.ppt`), ni `.rtf` en entrée (`Supported Formats` ne liste que docx/pptx/xlsx). |
+| [`dxpdf`](https://crates.io/crates/dxpdf) `0.8.1` | MIT. DOCX seulement. S'appuie sur **Skia (C++)**, ce qui casse l'objectif binaire musl statique + image `scratch` (Skia doit être compilé pour musl). 56★, dernier push 22/09/2026. |
+| [`docxide-pdf`](https://crates.io/crates/docxide-pdf) `0.22.0` | Apache-2.0. DOCX seulement, présenté comme **expérimental**. 27★, actif. |
+| `pandoc` + `typst` | `pandoc` est externe (Haskell, ~150 Mo) : ce n'est pas une bibliothèque Rust, et cela refait un sous-processus. |
+
+Conclusion : la seule architecture « zéro binaire externe » réaliste est `office2pdf` pour
+**docx/xlsx/pptx**, avec LibreOffice conservé pour ODF et les formats hérités — donc deux moteurs à
+maintenir et une fidélité à mesurer document par document. Décision non prise : voir Kanéo #5
+(sous-tâche « évaluer office2pdf »).
 
 Alternative écartée : lier LibreOfficeKit en C++ (ce que fait `lok` côté Gotenberg) — gain de latence réel,
 mais surface C++ et ABI fragile, pour une dépendance qu'on cherche justement à rendre optionnelle.
