@@ -112,6 +112,48 @@ Conclusion : la seule architecture « zéro binaire externe » réaliste est `of
 maintenir et une fidélité à mesurer document par document. Décision non prise : voir Kanéo #5
 (sous-tâche « évaluer office2pdf »).
 
+Si on préfère ne rien compiler de Typst, `office2pdf` publie des binaires musl statiques (archive de
+33,7 Mo compressée, release `v0.11.1`) : plus de build de 37 min, mais on réintroduit un sous-processus
+et la même couverture OOXML seulement.
+
+### Écosystème ArtCraft (storytold) — les pistes les plus proches du problème
+
+Trois applications libres, `MIT OR Apache-2.0`, très actives (push du jour), écrites en Rust pur, avec
+un découpage en crates **sans dépendance UI** pour les moteurs :
+
+| Projet | Version | ★ | Crates utiles |
+|---|---|---|---|
+| [`pdfcraft`](https://github.com/storytold/pdfcraft) | 0.22.0 | 22k | `pdfcraft-engine` (façade session/documents), `-organize` (split, merge, rotate, extraire), `-crypt`, `-optimize`, `-render`, `-export`, `-sign`, `-redact`, `-forms`, `-xfa`, `-preflight`, `-ocr`, `-compare` |
+| [`wordcraft`](https://github.com/storytold/wordcraft) | 0.19.1 | 18.7k | `wordcraft-docx` (lecture OOXML), `-layout`, `-render`, `-pdf` (export krilla : polices sous-ensemblées, liens, outline, tagging) |
+| [`gridcraft`](https://github.com/storytold/gridcraft) | 0.19.1 | 7.9k | `gridcraft-xlsx`, `-calc`, `-formula`, `-chart`, `-pdf` |
+
+Les dépendances de `wordcraft-pdf` et `pdfcraft-engine` ont été inspectées : ni egui, ni framework UI —
+ce sont des bibliothèques de moteur, pas des morceaux d'application.
+
+Ce que ça change pour nous :
+
+- **#9 (moteur PDF)** : `pdfcraft-engine` couvre presque un-pour-un les stages Gotenberg (organize =
+  split/merge/rotate/select, crypt = encrypt/decrypt, optimize, render, export, signer, redacter,
+  formulaires). C'est la piste la plus courte pour les 24 stages, à la place d'un lopdf écrit à la main.
+- **Office → PDF** : `wordcraft-*` et `gridcraft-*` donnent un chemin **in-process** docx/xlsx → PDF
+  (docx → doc → layout → pdf), toujours OOXML seulement.
+
+Les contreparties, à vérifier avant d'engager quoi que ce soit :
+
+- **pas de crates.io** : ce sont des crates de workspace, à consommer par
+  `{ git = "https://github.com/storytold/<app>", rev = "<sha>" }`, avec leurs propres dépendances
+  `craft-libs` épinglées à un autre sha. Pas de semver, API mouvante, milliers d'issues ouvertes —
+  c'est le prix d'un moteur gratuit.
+- **pas de binaire CLI dans les releases** : `pdfcraft-cli`, `wordcraft-cli`, `gridcraft-cli` existent
+  dans les workspaces mais seules les applications (AppImage/deb/flatpak) sont publiées. Utiliser un
+  CLI voudrait dire le compiler nous-mêmes.
+- **nommage** : les crates `pdfcraft`, `wordcraft`, `gridcraft` sur crates.io appartiennent à d'autres
+  projets (`pdfcraft-pdf` 0.8.1 vient de `JiayiLuoJarvis/pdfcraft`, pas de storytold).
+- **poids et build non mesurés** : la pile `krilla` + polices n'a pas été compilée ici.
+
+Priorité proposée : d'abord un spike sur `pdfcraft-engine` (le cœur du produit, #9), puis la question
+Office. Kanéo #9 et #5 portent les critères d'acceptation.
+
 Alternative écartée : lier LibreOfficeKit en C++ (ce que fait `lok` côté Gotenberg) — gain de latence réel,
 mais surface C++ et ABI fragile, pour une dépendance qu'on cherche justement à rendre optionnelle.
 
