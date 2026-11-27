@@ -69,17 +69,7 @@ impl Job {
 
     /// One name per file: a collision is suffixed, never overwritten.
     pub fn unique_name(&self, filename: &str) -> String {
-        if self.uploads.iter().all(|u| u.filename != filename) {
-            return filename.to_string();
-        }
-        let (stem, ext) = split_extension(filename);
-        for n in 1.. {
-            let candidate = format!("{stem}-{n}{ext}");
-            if self.uploads.iter().all(|u| u.filename != candidate) {
-                return candidate;
-            }
-        }
-        unreachable!("the loop above always returns")
+        unique_name(&self.uploads, filename)
     }
 }
 
@@ -138,7 +128,7 @@ pub async fn parse(
                     .map_err(|e| Error::Internal(format!("cannot spool upload: {e}")))?;
                 uploads.push(Upload {
                     field: name.clone(),
-                    filename: dedupe(&uploads, filename),
+                    filename: unique_name(&uploads, &filename),
                     path,
                     size,
                 });
@@ -233,18 +223,20 @@ fn split_extension(name: &str) -> (&str, &str) {
     }
 }
 
-fn dedupe(uploads: &[Upload], filename: String) -> String {
+/// One name per file: a collision is suffixed, never overwritten.
+fn unique_name(uploads: &[Upload], filename: &str) -> String {
     if uploads.iter().all(|u| u.filename != filename) {
-        return filename;
+        return filename.to_string();
     }
-    let (stem, ext) = split_extension(&filename);
-    for n in 1.. {
+    let (stem, ext) = split_extension(filename);
+    let mut n = 1u32;
+    loop {
         let candidate = format!("{stem}-{n}{ext}");
         if uploads.iter().all(|u| u.filename != candidate) {
             return candidate;
         }
+        n += 1;
     }
-    unreachable!("the loop above always returns")
 }
 
 fn store_file(dir: &Path, index: usize, filename: &str) -> (String, PathBuf) {
@@ -314,8 +306,8 @@ mod tests {
             size: 0,
         };
         let uploads = vec![upload("a.pdf"), upload("a-1.pdf")];
-        assert_eq!(dedupe(&uploads, "a.pdf".into()), "a-2.pdf");
-        assert_eq!(dedupe(&uploads, "b.pdf".into()), "b.pdf");
+        assert_eq!(unique_name(&uploads, "a.pdf"), "a-2.pdf");
+        assert_eq!(unique_name(&uploads, "b.pdf"), "b.pdf");
     }
 
     #[test]

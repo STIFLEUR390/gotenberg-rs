@@ -128,7 +128,10 @@ pub async fn respond(
     match outputs.len() {
         0 => Err(Error::Internal("the engine produced no file".into())),
         1 => {
-            let output = outputs.into_iter().next().expect("length checked above");
+            let output = outputs
+                .into_iter()
+                .next()
+                .ok_or_else(|| Error::Internal("the engine produced no file".into()))?;
             let name = response_name(requested, &output.filename);
             let length = output.size()?;
             file_response(output.path, &name, &output.content_type, length, temp)

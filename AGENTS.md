@@ -1,102 +1,156 @@
 # AGENTS.md
 
-Instructions for coding agents working in this repository. Loaded from the workspace root;
-nested `AGENTS.md` files (e.g. `src/pdf/AGENTS.md`) override these rules for their subtree.
+Instructions for coding agents working in this repository. Loaded from the workspace root; nested
+`AGENTS.md` files (e.g. `src/pdf/AGENTS.md`) override these rules for their subtree.
 
 ## What this project is
 
-`gotenberg-rs` is a document-to-PDF engine in Rust that exposes a **Gotenberg 9 compatible
-HTTP API**. The point is drop-in replacement: existing clients, form field names, headers and
-error bodies must keep working.
+`gotenberg-rs` is a document-to-PDF engine in Rust that exposes a **Gotenberg 9 compatible HTTP API**.
+Drop-in means routes, form field names, headers and error text keep working for existing clients.
 
-Status: **specification only**. There is no `Cargo.toml` yet. The reference for what the API
-must do is `docs/02-api-reference.md` + `docs/reference/openapi-gotenberg-9.yaml`; the study of
-Gotenberg itself is `docs/01`, `docs/03`, `docs/04`; our design is `docs/05` and `docs/06`.
+Status (v0.1.0): the HTTP surface and its socle work — multipart contract, error model, auth,
+`downloadFrom`, output naming, CLI/env, graceful shutdown. **No engine exists**: every conversion
+answers `501` with a typed problem document. `docs/07-parity-and-roadmap.md` is the per-line
+inventory, each line naming the test that proves it.
 
 ## Honesty rule (hard)
 
-Never document a feature as working before it is implemented and tested. When a capability is
-out of scope, it returns `501` with a typed problem+json body — it does not silently degrade.
-README, `docs/` and `--help` must describe the code as it is today.
-
-## Layout
-
-```
-docs/            study, API contract, limits, design, Rust stack, parity roadmap
-docs/reference/  vendored Gotenberg 9 OpenAPI spec (source of truth for the surface)
-src/             binary crate (planned: api/, pdf/, render/, libreoffice/, config/, telemetry/)
-tests/           parity + golden corpus tests
-deploy/          compose.yaml, Dockerfile, sentry.md
-```
+Never document a feature as working before it is implemented and tested. Out of scope ⇒ typed `501`,
+never a silent degradation. README, `docs/` and `--help` describe the code as it is today. A behaviour
+change updates in the same commit: `docs/02` (contract), `docs/07` (inventory), README if user-facing.
 
 ## Commands
 
 ```bash
 cargo fmt --all                                   # before every commit
 cargo clippy --all-targets -- -D warnings         # must stay clean
-cargo test                                        # unit + parity + golden
+cargo test                                        # unit + HTTP contract + one process test
+cargo test api::request                           # one test module
+cargo test --test http a_body_over_the_limit      # one integration test
 cargo build --release --target x86_64-unknown-linux-musl
-cargo deny check                                  # licenses and advisories
 ```
+
+The musl build needs a C toolchain for musl: `sudo apt install musl-tools` (`aws-lc-sys` and `ring`
+compile C). Without it the link fails with `failed to find tool "x86_64-linux-musl-gcc"`.
+
+There is **no** `cargo deny`, `cargo fuzz`, nextest, `deny.toml`, or CI on pull requests yet; the only
+workflow is `.github/workflows/release.yml`, triggered by a `v*` tag. That work belongs to Kanéo
+parent #8 — do not claim it exists.
+
+## Layout
+
+```
+src/main.rs         binary: tracing init, Config::load, server::run
+src/config.rs       clap flags + mandatory manual env twins (see Rust conventions)
+src/error.rs        thiserror Error -> problem+json / text-plain
+src/server.rs       bind, serve, bounded SIGTERM/SIGINT drain
+src/api/mod.rs      router(), the single form handler, the private `engines` stub
+src/api/routes.rs   GENERATED table: 43 form routes with fields and required ones
+src/api/request.rs  multipart -> Job (uploads on disk, temp dir owned by Job)
+src/api/download.rs downloadFrom + SSRF guard
+src/api/output.rs   one file as is vs one ZIP, Content-Disposition
+src/api/system.rs   /, /health, /version, /debug
+tests/http.rs       contract tests through Router::oneshot (no server, no port)
+tests/shutdown.rs   spawns the real binary: env precedence, SIGTERM exit 0
+deploy/             Dockerfile (scratch) + compose.yaml
+docs/               01-04 Gotenberg study, 02 contract, 05/06 design, 07 what runs (French)
+docs/reference/     vendored Gotenberg 9 OpenAPI, source of truth for the surface
+```
+
+## How a request flows
+
+`router()` → middleware (`observe` headers+log → `timeout` → `auth`) → `handle` → `request::parse` →
+`Job::apply_file_order` → `download::extend` → `engines::execute` → `output::respond`.
+
+- To implement something, replace the `engines` stub in `src/api/mod.rs`; nothing else in that chain
+  changes.
+- Uploads live under `Job.temp` (a `TempDir`). `output::respond` keeps it alive through the response
+  body, so intermediates are deleted when the body is dropped — cancellation included. Do not
+  "simplify" that away.
+- Errors are rendered by `error::response(&error, &headers)` so `Accept: text/plain` is honoured;
+  returning `Err` straight from a handler always yields the JSON form.
+- Adding a route or a field: edit the table in `src/api/routes.rs` (extracted from the YAML's
+  `properties`/`required`; no generator script is committed, diff against the spec), then `docs/02`,
+  then a case in `tests/http.rs`. The unit test there pins 43 routes and checks every `required`
+  field is accepted.
 
 ## Rust conventions
 
-- Rust 2024 edition. `axum` + `tokio` for HTTP, `lopdf` for PDF, `chromiumoxide` as the CDP client
-  driving **Obscura** (Chromium is never launched, bundled or downloaded), `clap` for flags, `tracing`
-  for logs, `sentry` + `sentry-tracing` for error capture.
-- No `unwrap`/`expect`/`panic!` on the request path: every failure becomes a typed error mapped
-  to a status code. Panics inside handlers are caught and returned as `500`.
-- CPU-bound PDF work (lopdf) runs in `spawn_blocking`, never on the async reactor.
-- Files, not memory: multipart uploads stream to `tempfile` on disk; intermediates are deleted as
-  soon as the next stage consumes them.
-- New dependency ⇒ one line in `docs/06-rust-stack.md` explaining why the existing crates cannot
-  do the job. No dependency for something the standard library does.
-- Errors: `thiserror` enums in `src/error.rs`, converted to `application/problem+json`
-  (`type`, `title`, `status`, `detail`). The `detail` string stays Gotenberg-compatible so clients
-  that parse it do not break.
+- Edition 2024, `axum` + `tokio`. Two dependency gotchas: `axum` needs its `multipart` feature, and
+  `reqwest` 0.13 uses feature `rustls` (0.12's `rustls-tls` does not exist). `lopdf`, `chromiumoxide`
+  and `sentry` are the documented plan in `docs/06` but are **not dependencies yet**. A new dependency
+  gets one line in `docs/06` saying why the existing crates cannot do the job.
+- No `unwrap`/`expect`/`unreachable!`/`panic!` on the request path: every failure is a typed `Error`
+  mapped to a status code. Panics are caught by `CatchPanicLayer` and become `500`.
+- CPU-bound work (ZIP now, PDF later) runs in `spawn_blocking`, never on the async reactor.
+- Config: clap `env` is deliberately **not** used — clap would let the flag win, while Gotenberg (and
+  this project) let the environment override it. Every new flag needs a line in `Config::apply_env()`
+  using the same parser as the flag. `tests/shutdown.rs` proves the precedence on the real binary.
+- Errors: `thiserror` enum in `src/error.rs`; `detail` keeps the Gotenberg wording verbatim, the status
+  comes from `Error::status()`.
 
 ## Compatibility invariants
 
-- Any change to a route, field, header or status code requires, in the same commit: the OpenAPI
-  spec under `docs/reference/`, `docs/02-api-reference.md`, and a parity test.
-- Unknown form fields ⇒ `400`. `Gotenberg-Output-Filename`, `Gotenberg-Trace`,
-  `Gotenberg-Version`, `Gotenberg-Queue-Time`, `Gotenberg-File-Order` are part of the contract.
-- Page numbering: splitting produces `<name>_0.pdf` (zero-based), rendering produces
-  `<name>_1.png` (one-based). Do not "fix" this.
-- Upload order is the default; `Gotenberg-File-Order: alnum` sorts by filename for older clients.
-- Renderer: **Obscura only**. `/forms/chromium/*` keeps its name because it is the contract; no Chromium
-  binary, flag, dependency or fallback is ever added. A CSS construct Obscura cannot render is either
-  rewritten by the compatibility pass or listed as an accepted difference in `docs/06-rust-stack.md`.
-  It never triggers a silent fallback, and no response claims Chromium fidelity.
+- Route prefix `/forms/chromium/*` is the contract even though no Chromium exists; the renderer is
+  **Obscura only**. No Chromium binary, flag, dependency or fallback is ever added. CSS Obscura cannot
+  render is rewritten by the compatibility pass or listed as an accepted difference in `docs/06` —
+  never a silent fallback, and no response claims Chromium fidelity.
+- Unknown form fields ⇒ `400`; a missing required field ⇒ `400` naming it. `files`, `archives` and
+  `downloadFrom` are interchangeable inputs.
+- Headers are part of the contract: `Gotenberg-Trace`, `Gotenberg-Version`, `Gotenberg-Queue-Time`,
+  `Gotenberg-File-Order`, `Gotenberg-File-Order-Applied`, `Gotenberg-Output-Filename`.
+- `/`, `/health` and `/version` stay public when auth is on, and `Gotenberg-Version` is omitted from
+  `401`/`404`/`405` in that case. Both are deliberate, not bugs.
+- `/health` reports the engines as `not-implemented` and `Gotenberg-Queue-Time` is `0`: both are true
+  today. Do not make them look ready.
+- Page numbering: split is zero-based (`<name>_0.pdf`), render is one-based (`<name>_1.png`).
+- `501` on every conversion, the `problem+json` default, upload-order files and no Chromium are the
+  documented deviations at the end of `docs/02`. Changing one means changing that table.
 
 ## Security invariants (never relax silently)
 
-- `--deny-private-ips` is on by default; outbound requests are pinned to a resolved IP
-  (anti-DNS-rebinding). `file://` and non-`http(s)` schemes are refused for navigations.
-- One file per name: a duplicate filename is rejected or suffixed, never overwritten.
-- Budgets are checked before work starts: body size, size per file, ZIP expansion ratio, page
-  count, image pixels, LibreOffice wall time. Missing budget ⇒ typed `422`/`413`, never an OOM.
-- A client disconnect cancels the work: kill the renderer subprocess, close the CDP context,
-  delete the temp directory. No orphaned Obscura or `soffice`.
+- `--deny-private-ips` is on by default; every outbound hop is resolved and pinned (anti-DNS-rebinding),
+  redirects are followed by hand for that reason. `file://` and non-`http(s)` schemes are refused.
+- One file per name: a duplicate filename is suffixed, never overwritten.
+- Budgets are checked while reading, before any work: body size, size per file, text field size, and
+  later ZIP ratio, page count, image pixels, LibreOffice wall time. Missing budget ⇒ typed
+  `413`/`422`, never an OOM.
+- A client disconnect cancels the work: kill the renderer subprocess, close the CDP context, delete the
+  temp directory. No orphaned Obscura or `soffice`.
 
 ## Testing
 
-- Parity tests are generated from the vendored OpenAPI spec: every field, every status code.
-- Golden corpus in `tests/corpus/`: same inputs, assert status, headers and page count.
-- Fuzz targets: PDF parser entry points and the `pages` grammar (`cargo fuzz`).
+- `tests/http.rs` is the contract suite: build bodies with its `multipart()` helper, send them through
+  `Router::oneshot`, assert status + headers + body. No server, no port, no network — except the two
+  `downloadFrom` tests that start a local listener on `127.0.0.1:0`.
+- `tests/shutdown.rs` is the only test that touches the OS: free-port helper, `kill -TERM`, reads
+  `CARGO_BIN_EXE_gotenberg-rs`. Keep it fast; it waits on process exit, not on a fixed sleep.
+- Planned, absent today: a parity test reading the YAML, a golden corpus in `tests/corpus/`, `cargo
+  fuzz` targets. Do not write docs or README as if they existed.
 - A behaviour change without a test is an incomplete change.
+
+## Packaging
+
+- `deploy/Dockerfile` is a musl build stage then `scratch`, and **`docker` is not installed in this
+  environment**: the image has never been built here. Say so instead of claiming it works.
+- The scratch image must keep two things: a writable `/tmp` (one `TempDir` per request) and the CA
+  bundle at `/etc/ssl/certs/ca-certificates.crt` (`rustls-native-certs` reads it for `downloadFrom`).
 
 ## Git
 
 - Conventional commits, English, imperative: `feat(pdf): implement split stage`,
   `fix(api): return 409 on unknown file id`, `docs: record Obscura launch flags`.
-- One logical change per commit; `cargo fmt` + `clippy` + `test` green before committing.
+- Code, tests and comments in English; `docs/` prose is French; README is English. Match the file you
+  are editing.
+- One logical change per commit; fmt + clippy + test green before committing.
 - Never commit `target/`, temp files, PDFs produced by tests, or secrets. Never commit DSNs.
 
 ## Task tracking — Kanéo MCP
 
 Work is tracked in Kanéo, not in TODO comments. The `kaneo` MCP server is configured in the agent
 harness (OAuth, one-time `mcp({ action: "auth-start", server: "kaneo" })` if the session expires).
+Kanéo tasks are synced to GitHub issues: a comment posted on a task shows up on its issue through a
+bot, so write it once in Kanéo and do not duplicate it by hand.
 
 | Thing | Value |
 |---|---|
@@ -136,6 +190,6 @@ Workflow:
 
 ## Scope discipline
 
-The smallest change that fully solves the task. No speculative abstraction, no config option
-nobody asked for, no "for later" scaffolding. If a shortcut has a known limit, mark it
+The smallest change that fully solves the task. No speculative abstraction, no config option nobody
+asked for, no "for later" scaffolding. If a shortcut has a known limit, mark it
 `shortcut: <limit>, <when to upgrade>` and open a Kanéo task for it.
