@@ -71,11 +71,13 @@ let budget = Budget { max_input_bytes, max_output_bytes, max_seconds };
 
 ## 4. File bornée, rejet immédiat
 
-- Sémaphore par moteur, `capacity = max_queue_size` (`0` = non borné, comme Gotenberg).
-- File pleine → **429** immédiat + `Retry-After: 1`, pas un 503 après 30 s.
-- `Gotenberg-Queue-Time` (ms) dans la réponse : on sait enfin si le temps est parti en attente ou en calcul.
-- Deux budgets distincts : `--api-queue-timeout` (défaut 60 s) et `--api-timeout` (défaut 30 s, **hors
-  attente**). Le comportement Gotenberg reste obtenable avec `--api-timeout-includes-queue`.
+- Sémaphore par moteur, `capacity = --<moteur>-max-queue-size` (nombre de conversions simultanées ;
+  `0` = non borné, comme Gotenberg).
+- Slots pris → **429** immédiat + `Retry-After: 1`, pas un 503 après 30 s.
+- Aucune attente : donc pas de `--api-queue-timeout` (il n'y aurait rien à borner) et
+  `Gotenberg-Queue-Time` vaut `0` — une valeur vraie, pas un compteur d'attente déguisé. Le jour où une
+  file avec attente existera, ce sont ces deux choses qu'il faudra ajouter ensemble.
+- `--api-timeout` reste le budget de la conversion elle-même, sous-processus compris.
 
 ## 5. Erreurs structurées
 

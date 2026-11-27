@@ -25,6 +25,9 @@ One static binary. No Docker required. No Go toolchain. No `chromedp` pin.
 | Auth | HTTP Basic and a static bearer token; `/`, `/health`, `/version` stay public |
 | Lifecycle | `--api-root-path`, environment overrides flags, SIGTERM/SIGINT drain bounded by `--api-shutdown-timeout` |
 | Telemetry | Sentry (Rustrak) when `SENTRY_DSN` is set: one event per reportable `5xx`, `WARN`/`ERROR` logs, panics — never `4xx`, `501`, bodies or headers |
+| Engineers | `/forms/libreoffice/convert` converts documents when `soffice` is found (`--libreoffice-bin` or `PATH`); absent ⇒ `404`, like a Gotenberg variant without LibreOffice |
+| Queues | per-engine slots (`--libreoffice-max-queue-size`), `429` + `Retry-After: 1` when full, never a silent wait |
+| Archives | `archives` ZIPs are expanded under limits: 10 000 entries, ×20 expansion ratio, total ≤ body limit, one level, base names only |
 
 Every conversion (`/forms/pdf/*`, `/forms/chromium/*`, `/forms/libreoffice/convert`) answers:
 
@@ -83,6 +86,10 @@ Every flag has an environment twin and **the environment wins over the flag**, a
 | `--api-bearer-token` | `API_BEARER_TOKEN` | — | require `Authorization: Bearer <token>` |
 | `--deny-private-ips` | `DENY_PRIVATE_IPS` | `true` | refuse private/loopback `downloadFrom` targets |
 | `--download-from-max-redirects` | `DOWNLOAD_FROM_MAX_REDIRECTS` | `0` | redirects followed while downloading |
+| `--libreoffice-bin` | `LIBREOFFICE_BIN` | `soffice` on `PATH` | LibreOffice binary; absent ⇒ `/forms/libreoffice/*` answers `404` |
+| `--libreoffice-max-queue-size` | `LIBREOFFICE_MAX_QUEUE_SIZE` | `0` | concurrent LibreOffice conversions; `0` unbounded, full ⇒ `429` |
+| `--allow-list` | `ALLOW_LIST` | — | `downloadFrom` hosts allowed: `example.com`, `*.example.com` |
+| `--deny-list` | `DENY_LIST` | — | `downloadFrom` hosts always refused |
 | `--sentry-dsn` | `SENTRY_DSN` | — | Sentry/Rustrak DSN; unset ⇒ no telemetry leaves |
 | `--sentry-environment` | `SENTRY_ENVIRONMENT` | `production` | Sentry `environment` tag |
 | `--sentry-release` | `SENTRY_RELEASE` | `gotenberg-rs@<version>` | Sentry `release` tag |

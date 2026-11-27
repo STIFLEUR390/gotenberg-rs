@@ -87,6 +87,15 @@ pub struct Config {
     #[arg(long = "api-bearer-token")]
     pub api_bearer_token: Option<String>,
 
+    /// Hosts `downloadFrom` may reach, comma-separated: `example.com`, `*.example.com`.
+    /// Unset means any public host.
+    #[arg(long = "allow-list", value_delimiter = ',')]
+    pub allow_list: Vec<String>,
+
+    /// Hosts `downloadFrom` may never reach, same syntax as `--allow-list`.
+    #[arg(long = "deny-list", value_delimiter = ',')]
+    pub deny_list: Vec<String>,
+
     /// Refuse `downloadFrom` URLs that resolve to a private, loopback or link-local address.
     #[arg(long = "deny-private-ips", value_parser = clap::builder::BoolishValueParser::new(),
           num_args = 0..=1, default_missing_value = "true", default_value_t = true)]
@@ -95,6 +104,15 @@ pub struct Config {
     /// Redirects followed while downloading; `0` follows none.
     #[arg(long = "download-from-max-redirects", default_value_t = 0)]
     pub download_from_max_redirects: usize,
+
+    /// LibreOffice binary (`soffice`); absent from PATH ⇒ `/forms/libreoffice/*` answers 404.
+    #[arg(long = "libreoffice-bin")]
+    pub libreoffice_bin: Option<std::path::PathBuf>,
+
+    /// Concurrent LibreOffice conversions allowed; `0` is unbounded (Gotenberg's default).
+    /// Past this, a request answers 429 immediately instead of waiting.
+    #[arg(long = "libreoffice-max-queue-size", default_value_t = 0)]
+    pub libreoffice_max_queue_size: usize,
 
     /// Sentry DSN. Without it, no telemetry leaves the process.
     #[arg(long = "sentry-dsn")]
@@ -162,8 +180,22 @@ impl Config {
         if let Some(v) = env("API_BEARER_TOKEN")? {
             self.api_bearer_token = Some(v);
         }
+        if let Some(v) = env("ALLOW_LIST")? {
+            self.allow_list = split_list(&v);
+        }
+        if let Some(v) = env("DENY_LIST")? {
+            self.deny_list = split_list(&v);
+        }
         if let Some(v) = env("DENY_PRIVATE_IPS")? {
             self.deny_private_ips = parse_bool(&v, "DENY_PRIVATE_IPS")?;
+        }
+        if let Some(v) = env("LIBREOFFICE_BIN")? {
+            self.libreoffice_bin = Some(v.into());
+        }
+        if let Some(v) = env("LIBREOFFICE_MAX_QUEUE_SIZE")? {
+            self.libreoffice_max_queue_size = v.parse().map_err(|_| {
+                Error::Config(format!("LIBREOFFICE_MAX_QUEUE_SIZE='{v}' is not a number"))
+            })?;
         }
         if let Some(v) = env("SENTRY_DSN")? {
             self.sentry_dsn = Some(v);
@@ -206,6 +238,24 @@ impl Config {
                 "--api-max-file-size must not exceed --api-body-limit".into(),
             ));
         }
+        for (flag, patterns) in [
+            ("--allow-list", &self.allow_list),
+            ("--deny-list", &self.deny_list),
+        ] {
+            for pattern in patterns {
+                if pattern.trim().is_empty() || pattern.contains(' ') {
+                    return Err(Error::Config(format!(
+                        "{flag} holds an invalid host pattern"
+                    )));
+                }
+                // A bare `*` allows or denies everything: that is the absence of a list.
+                if pattern.trim() == "*" {
+                    return Err(Error::Config(format!(
+                        "{flag} does not accept '*': leave the list empty to allow every public host"
+                    )));
+                }
+            }
+        }
         if self.api_enable_basic_auth
             && (self.api_basic_auth_username.is_none() || self.api_basic_auth_password.is_none())
         {
@@ -238,6 +288,25 @@ impl Config {
             .strip_prefix(self.api_root_path.trim_end_matches('/'))
             .unwrap_or(path);
         matches!(path, "" | "/" | "/health" | "/version")
+    }
+}
+
+fn split_list(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect()
+}
+
+/// True when `host` matches `pattern`: exact, or `*.suffix` for subdomains only.
+pub fn host_matches(pattern: &str, host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let pattern = pattern.trim().to_ascii_lowercase();
+    match pattern.strip_prefix("*.") {
+        Some(suffix) => host.ends_with(&format!(".{suffix}")) && host.len() > suffix.len() + 1,
+        None => host == pattern,
     }
 }
 
@@ -287,6 +356,24 @@ mod tests {
         assert!(config.validate().is_err());
         config.api_basic_auth_username = Some("u".into());
         config.api_basic_auth_password = Some("p".into());
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn host_patterns_match_exact_names_and_subdomains_only() {
+        assert!(host_matches("example.com", "EXAMPLE.com"));
+        assert!(!host_matches("example.com", "api.example.com"));
+        assert!(host_matches("*.example.com", "api.example.com"));
+        assert!(!host_matches("*.example.com", "example.com"));
+        assert!(!host_matches("*.example.com", "evil-example.com"));
+        assert!(host_matches("127.0.0.1", "127.0.0.1"));
+    }
+
+    #[test]
+    fn a_bare_star_is_refused_because_it_means_no_list() {
+        let mut config = Config::parse_from(["gotenberg-rs", "--allow-list", "*"]);
+        assert!(config.validate().is_err());
+        config.allow_list = vec!["example.com".into()];
         assert!(config.validate().is_ok());
     }
 

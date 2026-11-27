@@ -32,6 +32,7 @@ zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
+zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
 
 [profile.release]
 lto = "thin"

@@ -58,9 +58,14 @@ impl Job {
 
     /// Adds a file produced by `downloadFrom`, suffixing the name on a collision.
     pub fn push_download(&mut self, filename: &str, path: PathBuf, size: u64) {
+        self.push_input("downloadFrom", filename, path, size);
+    }
+
+    /// Adds an input produced by the server (download, archive entry), never overwriting.
+    pub fn push_input(&mut self, field: &str, filename: &str, path: PathBuf, size: u64) {
         let filename = self.unique_name(filename);
         self.uploads.push(Upload {
-            field: "downloadFrom".into(),
+            field: field.into(),
             filename,
             path,
             size,
@@ -180,6 +185,122 @@ pub async fn parse(
 }
 
 const MAX_SCALAR_FIELD: u64 = 1024 * 1024;
+
+/// `archives` expansion limits (`docs/05` §8): a ZIP bomb is a budget failure, not an OOM.
+const MAX_ARCHIVE_ENTRIES: usize = 10_000;
+const MAX_EXPANSION_RATIO: u64 = 20;
+
+/// Replaces every `archives` upload by the files it holds.
+///
+/// One level only: an archive inside an archive is refused rather than recursed into. Entry
+/// names are reduced to a base name and suffixed on collision, so a path in the ZIP can never
+/// escape the request's temp directory.
+pub async fn expand_archives(job: &mut Job, config: &Config) -> Result<(), Error> {
+    let uploads = std::mem::take(&mut job.uploads);
+    let (archives, others): (Vec<_>, Vec<_>) = uploads
+        .into_iter()
+        .partition(|upload| upload.field == "archives");
+    job.uploads = others;
+
+    for (index, archive) in archives.iter().enumerate() {
+        let path = archive.path.clone();
+        let temp = job.temp.path().to_path_buf();
+        let max_file = config.api_max_file_size;
+        let max_total = config.api_body_limit;
+        let entries = tokio::task::spawn_blocking(move || {
+            read_archive(&path, &temp, index, max_file, max_total)
+        })
+        .await
+        .map_err(|e| Error::Internal(format!("archive expansion failed: {e}")))??;
+        for (filename, path, size) in entries {
+            job.push_input("archives", &filename, path, size);
+        }
+    }
+    Ok(())
+}
+
+fn read_archive(
+    archive: &Path,
+    temp: &Path,
+    index: usize,
+    max_file: u64,
+    max_total: u64,
+) -> Result<Vec<(String, PathBuf, u64)>, Error> {
+    let file = std::fs::File::open(archive)
+        .map_err(|e| Error::Internal(format!("cannot open the archive: {e}")))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| {
+        Error::BadRequest(format!(
+            "Invalid form data: form field 'archives' is not a readable ZIP ({e})"
+        ))
+    })?;
+    if zip.len() > MAX_ARCHIVE_ENTRIES {
+        return Err(Error::TooLarge(format!(
+            "Invalid form data: the archive holds {} entries, more than the limit of \
+             {MAX_ARCHIVE_ENTRIES}",
+            zip.len()
+        )));
+    }
+
+    let mut produced = Vec::new();
+    let mut total: u64 = 0;
+    for entry_index in 0..zip.len() {
+        let mut entry = zip.by_index(entry_index).map_err(|e| {
+            Error::BadRequest(format!(
+                "Invalid form data: the archive cannot be read ({e})"
+            ))
+        })?;
+        if entry.is_dir() {
+            continue;
+        }
+        let entry_name = entry.name().map_err(|e| {
+            Error::BadRequest(format!(
+                "Invalid form data: the archive holds an invalid name ({e})"
+            ))
+        })?;
+        let filename = safe_filename(&entry_name);
+        let size = entry.size();
+        if size > max_file {
+            return Err(Error::TooLarge(format!(
+                "Invalid form data: '{filename}' is larger than the limit of {max_file} bytes"
+            )));
+        }
+        if size
+            > entry
+                .compressed_size()
+                .max(1)
+                .saturating_mul(MAX_EXPANSION_RATIO)
+        {
+            return Err(Error::TooLarge(format!(
+                "Invalid form data: '{filename}' expands more than {MAX_EXPANSION_RATIO} times \
+                 its compressed size"
+            )));
+        }
+        total = total.saturating_add(size);
+        if total > max_total {
+            return Err(Error::TooLarge(format!(
+                "Invalid form data: the archive expands beyond the limit of {max_total} bytes"
+            )));
+        }
+
+        let path = temp.join(format!("archive-{index}-{entry_index:04}-{filename}"));
+        let mut output = std::fs::File::create(&path)
+            .map_err(|e| Error::Internal(format!("cannot spool an archive entry: {e}")))?;
+        // The declared size can lie: bound the copy itself, then check what was written.
+        let mut bounded = std::io::Read::take(&mut entry, max_file + 1);
+        let written = std::io::copy(&mut bounded, &mut output).map_err(|e| {
+            Error::BadRequest(format!(
+                "Invalid form data: '{filename}' cannot be extracted ({e})"
+            ))
+        })?;
+        if written > max_file {
+            return Err(Error::TooLarge(format!(
+                "Invalid form data: '{filename}' is larger than the limit of {max_file} bytes"
+            )));
+        }
+        produced.push((filename, path, written));
+    }
+    Ok(produced)
+}
 
 fn check_limits(total: u64, file: u64, name: &str, config: &Config) -> Result<(), Error> {
     if total > config.api_body_limit {

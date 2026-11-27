@@ -4,6 +4,7 @@ pub mod auth;
 pub mod download;
 pub mod middleware;
 pub mod output;
+pub mod queue;
 pub mod request;
 pub mod routes;
 pub mod system;
@@ -20,17 +21,21 @@ use axum::{
 };
 use tower_http::catch_panic::CatchPanicLayer;
 
-use crate::{config::Config, error};
+use crate::{config::Config, engines::Engines, error};
 
 #[derive(Debug)]
 pub struct AppState {
     pub config: Config,
+    pub engines: Engines,
 }
 
 /// Builds the whole surface. Form routes share one handler: the route table decides what
 /// it accepts.
 pub fn router(config: Config) -> Router {
-    let state = Arc::new(AppState { config });
+    // Engines are located once, at boot: what is missing answers 404 for the whole process
+    // lifetime instead of appearing behind the operator's back.
+    let engines = Engines::detect(&config);
+    let state = Arc::new(AppState { config, engines });
 
     let mut router = Router::new()
         .route("/", get(system::root))
@@ -104,9 +109,10 @@ async fn run(
     );
 
     let mut job = request::parse(multipart, route, &state.config, temp).await?;
+    request::expand_archives(&mut job, &state.config).await?;
     let applied_order = job.apply_file_order(order.as_deref());
     let job = download::extend(job, &state.config).await?;
-    let outputs = engines::execute(&job).await?;
+    let outputs = state.engines.convert(&job, &state.config).await?;
 
     let temp = job.temp.clone();
     let mut response = output::respond(outputs, requested_name.as_deref(), temp).await?;
@@ -159,19 +165,4 @@ fn panicked(payload: Box<dyn Any + Send + 'static>) -> Response {
     tracing::error!("request handler panicked: {message}");
     error::Error::Internal("the request handler panicked, look the trace up in the logs".into())
         .into_response()
-}
-
-/// Conversion engines. None is built into this binary yet: every conversion route answers
-/// 501 with a typed document instead of pretending to convert.
-mod engines {
-    use crate::{api::output::Output, api::request::Job, error::Error};
-
-    pub async fn execute(job: &Job) -> Result<Vec<Output>, Error> {
-        Err(Error::Unimplemented(format!(
-            "{} is part of the Gotenberg 9 contract, but its engine is not implemented in \
-             gotenberg-rs {}: no conversion was attempted",
-            job.route.path,
-            env!("CARGO_PKG_VERSION")
-        )))
-    }
 }

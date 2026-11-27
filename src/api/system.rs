@@ -28,7 +28,7 @@ pub async fn health(State(state): State<Arc<AppState>>) -> Response {
             "version": crate::config::Config::version(),
             "engines": {
                 "obscura": engine_status(),
-                "libreoffice": engine_status(),
+                "libreoffice": state.engines.libreoffice_status(),
                 "pdf": engine_status(),
             },
             "root_path": state.config.api_root_path,
@@ -63,7 +63,7 @@ pub async fn debug(State(state): State<Arc<AppState>>) -> Result<Json<serde_json
         "modules": ["api"],
         "engines": {
             "obscura": engine_status(),
-            "libreoffice": engine_status(),
+            "libreoffice": state.engines.libreoffice_status(),
             "pdf": engine_status(),
         },
         "flags": {

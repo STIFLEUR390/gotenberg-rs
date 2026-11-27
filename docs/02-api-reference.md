@@ -61,9 +61,18 @@ Tout champ inconnu renvoie **400** (pas d'ignorance silencieuse).
 |---|---|
 | `POST` | `/forms/libreoffice/convert` |
 
-Champs : `files`, `landscape`, `nativePageRanges`, `nativePdfa`, `nativePdfua`, `nativeTaggedPdf`,
-`nativeWatermarkText`, `nativeBookmarks`, `nativeQuality`, `nativeReduceImageResolution`, `password`,
-`exportFormFields`, `merge` (défaut `true`), `splitMode`/`splitSpan`, `updateIndexes`, `stages`.
+Champs (liste exacte : celle de l'OpenAPI vendored) : `files`, `archives`, `downloadFrom`, `stages`,
+`password`, `locale`, `paperSize`, `paperWidth`, `paperHeight`, `landscape`, `nativePages`, `singlePage`,
+`skipEmptyPages`, `updateIndexes`, `showTrackedChanges`, `exportFormFields`, `allowDuplicateFieldNames`,
+`nativeBookmarks`, `exportBookmarksToPdfDestination`, `exportPlaceholders`, `exportNotes*`,
+`exportHiddenSlides`, `useTransitionEffects`, `nativeQuality`, `nativeLosslessImageCompression`,
+`nativeReduceImageResolution`, `nativeMaxImageResolution`, `nativeWatermark*`, `nativePdfa`, `nativePdfua`,
+`nativeTaggedPdf`, `initialView`, `initialPage`, `magnification`, `zoom`, `pageLayout`,
+`openBookmarkLevels`, `resizeWindowToInitialPage`, `centerWindow`, `openInFullScreenMode`,
+`displayPDFDocumentTitle`, `hideViewer*`.
+
+Il n'y a **pas** de champ `merge` : plusieurs documents donnent un ZIP, sauf si un stage `merge` les joint.
+Chaque document produit `<nom>.<ext>.pdf` (`report.docx` → `report.docx.pdf`).
 
 ### PDF — une route par stage + méta-routes
 

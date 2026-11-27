@@ -50,6 +50,10 @@ src/api/request.rs  multipart -> Job (uploads on disk, temp dir owned by Job)
 src/api/download.rs downloadFrom + SSRF guard
 src/api/output.rs   one file as is vs one ZIP, Content-Disposition
 src/api/system.rs   /, /health, /version, /debug
+src/api/queue.rs    bounded per-engine slots: full ⇒ 429 + Retry-After, never a silent wait
+src/engines/        engine seam: `Engines::convert` dispatches on the route, `501` otherwise
+src/engines/libreoffice.rs  soffice subprocess: throwaway profile, timeout, kill_on_drop
+tests/engines.rs    LibreOffice via a fake `soffice` script, queue, archives, allow/deny lists
 tests/http.rs       contract tests through Router::oneshot (no server, no port)
 tests/shutdown.rs   spawns the real binary: env precedence, SIGTERM exit 0
 deploy/             Dockerfile (scratch) + compose.yaml
@@ -60,10 +64,11 @@ docs/reference/     vendored Gotenberg 9 OpenAPI, source of truth for the surfac
 ## How a request flows
 
 `router()` → middleware (`observe` headers+log → `timeout` → `auth`) → `handle` → `request::parse` →
-`Job::apply_file_order` → `download::extend` → `engines::execute` → `output::respond`.
+`request::expand_archives` → `Job::apply_file_order` → `download::extend` →
+`AppState.engines.convert` → `output::respond`.
 
-- To implement something, replace the `engines` stub in `src/api/mod.rs`; nothing else in that chain
-  changes.
+- To implement an engine, add it to `src/engines/` and dispatch on `job.route.path` in
+  `Engines::convert`; nothing else in the request chain changes. Unbuilt engines answer `501`.
 - Uploads live under `Job.temp` (a `TempDir`). `output::respond` keeps it alive through the response
   body, so intermediates are deleted when the body is dropped — cancellation included. Do not
   "simplify" that away.
@@ -132,6 +137,8 @@ docs/reference/     vendored Gotenberg 9 OpenAPI, source of truth for the surfac
   `CARGO_BIN_EXE_gotenberg-rs`. Keep it fast; it waits on process exit, not on a fixed sleep.
 - Planned, absent today: a parity test reading the YAML, a golden corpus in `tests/corpus/`, `cargo
   fuzz` targets. Do not write docs or README as if they existed.
+- LibreOffice is tested through a fake `soffice` shell script passed with `--libreoffice-bin`
+  (`tests/engines.rs`): never require the real binary, and never claim the image has it.
 - A behaviour change without a test is an incomplete change.
 
 ## Packaging

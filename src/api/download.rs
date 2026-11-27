@@ -237,6 +237,25 @@ async fn resolve_pinned(url: &Url, config: &Config) -> Result<(String, SocketAdd
             "Failed to download '{url}': host does not resolve"
         )));
     }
+    if config
+        .deny_list
+        .iter()
+        .any(|pattern| crate::config::host_matches(pattern, &host))
+    {
+        return Err(Error::Forbidden(
+            "the URL is blocked by the outbound filtering policy".into(),
+        ));
+    }
+    if !config.allow_list.is_empty()
+        && !config
+            .allow_list
+            .iter()
+            .any(|pattern| crate::config::host_matches(pattern, &host))
+    {
+        return Err(Error::Forbidden(
+            "the URL is blocked by the outbound filtering policy".into(),
+        ));
+    }
     if config.deny_private_ips && addresses.iter().any(|addr| !is_public(addr.ip())) {
         return Err(Error::Forbidden(
             "the URL is blocked by the outbound filtering policy".into(),

@@ -37,6 +37,10 @@ pub enum Error {
     #[error("{0}")]
     Conflict(String),
 
+    /// The engine's queue is full: the caller should retry shortly.
+    #[error("{0}")]
+    QueueFull(String),
+
     #[error("{0}")]
     TooLarge(String),
 
@@ -67,6 +71,7 @@ impl Error {
             Error::NotFound(_) => StatusCode::NOT_FOUND,
             Error::MethodNotAllowed(_) => StatusCode::METHOD_NOT_ALLOWED,
             Error::Conflict(_) => StatusCode::CONFLICT,
+            Error::QueueFull(_) => StatusCode::TOO_MANY_REQUESTS,
             Error::TooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             Error::UnsupportedMediaType(_) => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Error::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
@@ -84,6 +89,7 @@ impl Error {
             Error::NotFound(_) => "not-found",
             Error::MethodNotAllowed(_) => "method-not-allowed",
             Error::Conflict(_) => "conflict",
+            Error::QueueFull(_) => "queue-full",
             Error::TooLarge(_) => "payload-too-large",
             Error::UnsupportedMediaType(_) => "unsupported-media-type",
             Error::Unprocessable(_) => "unprocessable",
@@ -102,6 +108,7 @@ impl Error {
             Error::NotFound(_) => "Not found",
             Error::MethodNotAllowed(_) => "Method not allowed",
             Error::Conflict(_) => "Conflict",
+            Error::QueueFull(_) => "Queue full",
             Error::TooLarge(_) => "Request too large",
             Error::UnsupportedMediaType(_) => "Unsupported media type",
             Error::Unprocessable(_) => "Unprocessable request",
@@ -111,10 +118,11 @@ impl Error {
         }
     }
 
-    fn detail(&self) -> String {
+    pub fn detail(&self) -> String {
         match self {
             Error::Config(m)
             | Error::BadRequest(m)
+            | Error::QueueFull(m)
             | Error::Unauthorized(m)
             | Error::Forbidden(m)
             | Error::NotFound(m)
@@ -212,6 +220,12 @@ pub fn response(error: &Error, headers: &HeaderMap) -> Response {
         header::CONTENT_TYPE,
         header::HeaderValue::from_static("application/problem+json"),
     );
+    if status == StatusCode::TOO_MANY_REQUESTS {
+        // The contract asks for an immediate retry hint, never a silent 503 later.
+        response
+            .headers_mut()
+            .insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"));
+    }
     response
 }
 
