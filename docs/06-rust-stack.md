@@ -75,7 +75,7 @@ Deux réponses, jamais une troisième :
 2. **Écart assumé** — ce qui n'a pas d'équivalent est listé ci-dessous, avec l'effet visible. Le rendu n'est
    pas présenté comme fidèle à Chromium, et aucun statut ne prétend le contraire.
 
-| Construct | Effet dans le PDF | Réponse |
+| Construct (à confirmer) | Effet attendu dans le PDF | Réponse |
 |---|---|---|
 | `container` queries | média/`@container` ignorés, styles de base appliqués | assumé |
 | sous-grilles `subgrid` | alignement partiel sur la grille parente | assumé |
@@ -83,8 +83,10 @@ Deux réponses, jamais une troisième :
 | `@font-face` distant non accessible | repli sur la pile `font-family` | assumé |
 | `mix-blend-mode`, `backdrop-filter` | ignorés, opacité conservée | assumé |
 
-La liste est versionnée avec la version d'Obscura épinglée : une montée de moteur relit ce tableau, et un
-test de corpus golden (`tests/corpus/`) vérifie page count et boîte de texte des documents de référence.
+Ce tableau est l'état **attendu**, pas mesuré : chaque ligne est vérifiée contre la version d'Obscura épinglée
+au moment de l'intégration du renderer (Kanéo #10 / #43), et corrigée si le moteur fait mieux ou autre chose.
+Une montée de version du moteur relit le tableau ; un test de corpus golden (`tests/corpus/`) vérifie page
+count et boîte de texte des documents de référence.
 
 ## Conversion bureautique
 
