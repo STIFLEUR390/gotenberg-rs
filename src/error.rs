@@ -1,0 +1,276 @@
+//! Typed errors, rendered as RFC 9457 problem documents.
+//!
+//! The contract keeps Gotenberg's status codes and wording: `detail` is the exact
+//! text a Gotenberg client already reads. A client that asks for `Accept: text/plain`
+//! receives that text alone; everybody else receives `application/problem+json`.
+
+use axum::{
+    Json,
+    extract::FromRequestParts,
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use serde::Serialize;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// Boot-time problem: a flag or an environment variable makes no sense.
+    #[error("{0}")]
+    Config(String),
+
+    /// A malformed request: field, header or stage.
+    #[error("{0}")]
+    BadRequest(String),
+
+    #[error("{0}")]
+    Unauthorized(String),
+
+    #[error("{0}")]
+    Forbidden(String),
+
+    #[error("{0}")]
+    NotFound(String),
+
+    #[error("{0}")]
+    MethodNotAllowed(String),
+
+    #[error("{0}")]
+    Conflict(String),
+
+    #[error("{0}")]
+    TooLarge(String),
+
+    #[error("{0}")]
+    UnsupportedMediaType(String),
+
+    #[error("{0}")]
+    Unprocessable(String),
+
+    #[error("{0}")]
+    Timeout(String),
+
+    /// The route exists but its engine is not built yet. Never a silent degradation.
+    #[error("{0}")]
+    Unimplemented(String),
+
+    #[error("{0}")]
+    Internal(String),
+}
+
+impl Error {
+    pub fn status(&self) -> StatusCode {
+        match self {
+            Error::Config(_) | Error::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            Error::BadRequest(_) => StatusCode::BAD_REQUEST,
+            Error::Unauthorized(_) => StatusCode::UNAUTHORIZED,
+            Error::Forbidden(_) => StatusCode::FORBIDDEN,
+            Error::NotFound(_) => StatusCode::NOT_FOUND,
+            Error::MethodNotAllowed(_) => StatusCode::METHOD_NOT_ALLOWED,
+            Error::Conflict(_) => StatusCode::CONFLICT,
+            Error::TooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
+            Error::UnsupportedMediaType(_) => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Error::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            Error::Timeout(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Error::Unimplemented(_) => StatusCode::NOT_IMPLEMENTED,
+        }
+    }
+
+    fn slug(&self) -> &'static str {
+        match self {
+            Error::Config(_) => "configuration",
+            Error::BadRequest(_) => "invalid-request",
+            Error::Unauthorized(_) => "unauthorized",
+            Error::Forbidden(_) => "forbidden",
+            Error::NotFound(_) => "not-found",
+            Error::MethodNotAllowed(_) => "method-not-allowed",
+            Error::Conflict(_) => "conflict",
+            Error::TooLarge(_) => "payload-too-large",
+            Error::UnsupportedMediaType(_) => "unsupported-media-type",
+            Error::Unprocessable(_) => "unprocessable",
+            Error::Timeout(_) => "timeout",
+            Error::Unimplemented(_) => "unimplemented",
+            Error::Internal(_) => "internal",
+        }
+    }
+
+    fn title(&self) -> &'static str {
+        match self {
+            Error::Config(_) => "Configuration error",
+            Error::BadRequest(_) => "Invalid form data",
+            Error::Unauthorized(_) => "Unauthorized",
+            Error::Forbidden(_) => "Forbidden",
+            Error::NotFound(_) => "Not found",
+            Error::MethodNotAllowed(_) => "Method not allowed",
+            Error::Conflict(_) => "Conflict",
+            Error::TooLarge(_) => "Request too large",
+            Error::UnsupportedMediaType(_) => "Unsupported media type",
+            Error::Unprocessable(_) => "Unprocessable request",
+            Error::Timeout(_) => "Request timeout",
+            Error::Unimplemented(_) => "Not implemented",
+            Error::Internal(_) => "Internal error",
+        }
+    }
+
+    fn detail(&self) -> String {
+        match self {
+            Error::Config(m)
+            | Error::BadRequest(m)
+            | Error::Unauthorized(m)
+            | Error::Forbidden(m)
+            | Error::NotFound(m)
+            | Error::MethodNotAllowed(m)
+            | Error::Conflict(m)
+            | Error::TooLarge(m)
+            | Error::UnsupportedMediaType(m)
+            | Error::Unprocessable(m)
+            | Error::Timeout(m)
+            | Error::Unimplemented(m)
+            | Error::Internal(m) => m.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct Problem {
+    #[serde(rename = "type")]
+    kind: String,
+    title: &'static str,
+    status: u16,
+    detail: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trace: Option<String>,
+}
+
+/// `Accept: text/plain` alone selects the legacy plain-text body.
+fn wants_plain_text(headers: &HeaderMap) -> bool {
+    let Some(accept) = headers.get(header::ACCEPT).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    let accept = accept.to_ascii_lowercase();
+    accept.contains("text/plain")
+        && !accept.contains("application/json")
+        && !accept.contains("application/problem+json")
+}
+
+pub fn response(error: &Error, headers: &HeaderMap) -> Response {
+    let status = error.status();
+    let trace = headers
+        .get("Gotenberg-Trace")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    if wants_plain_text(headers) {
+        return (
+            status,
+            [(header::CONTENT_TYPE, "text/plain; charset=UTF-8")],
+            error.detail(),
+        )
+            .into_response();
+    }
+    let problem = Problem {
+        kind: format!("https://gotenberg.rs/problems/{}", error.slug()),
+        title: error.title(),
+        status: status.as_u16(),
+        detail: error.detail(),
+        trace,
+    };
+    let mut response = (status, Json(problem)).into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("application/problem+json"),
+    );
+    response
+}
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        if let Error::Config(message) = &self {
+            // Configuration failures never happen on the request path; log them as the
+            // operator error they are instead of inventing an HTTP answer.
+            tracing::error!("{message}");
+            return (self.status(), self.detail()).into_response();
+        }
+        let problem = Problem {
+            kind: format!("https://gotenberg.rs/problems/{}", self.slug()),
+            title: self.title(),
+            status: self.status().as_u16(),
+            detail: self.detail(),
+            trace: None,
+        };
+        (self.status(), Json(problem)).into_response()
+    }
+}
+
+/// Axum extractor wrapper so a handler can return `Error` and keep the request headers
+/// for content negotiation.
+pub struct AcceptHeaders {
+    pub headers: HeaderMap,
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for AcceptHeaders {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        Ok(Self {
+            headers: parts.headers.clone(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::to_bytes;
+
+    fn headers_with_accept(value: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::ACCEPT, value.parse().unwrap());
+        headers
+    }
+
+    #[tokio::test]
+    async fn problem_json_is_the_default() {
+        let error = Error::BadRequest("Invalid form data: nope".into());
+        let response = response(&error, &HeaderMap::new());
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "application/problem+json"
+        );
+        let body = to_bytes(response.into_body(), 8192).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["status"], 400);
+        assert_eq!(json["detail"], "Invalid form data: nope");
+        assert_eq!(
+            json["type"],
+            "https://gotenberg.rs/problems/invalid-request"
+        );
+    }
+
+    #[tokio::test]
+    async fn plain_text_keeps_the_gotenberg_body() {
+        let error = Error::BadRequest("Invalid form data: nope".into());
+        let headers = headers_with_accept("text/plain");
+        let response = response(&error, &headers);
+        let body = to_bytes(response.into_body(), 8192).await.unwrap();
+        assert_eq!(body.as_ref(), b"Invalid form data: nope");
+    }
+
+    #[test]
+    fn wildcard_accept_keeps_json() {
+        assert!(!wants_plain_text(&headers_with_accept("*/*")));
+        assert!(!wants_plain_text(&headers_with_accept(
+            "text/plain, application/json"
+        )));
+    }
+
+    #[test]
+    fn unimplemented_is_501() {
+        assert_eq!(
+            Error::Unimplemented("x".into()).status(),
+            StatusCode::NOT_IMPLEMENTED
+        );
+    }
+}

@@ -105,8 +105,9 @@ présent.
 ### Réponse
 
 `Content-Type` (pdf / image / zip / json / text), `Content-Disposition` (avec `filename*=UTF-8''…`),
-`Gotenberg-Trace`, `Gotenberg-Version`, `Traceparent`, `Gotenberg-Remediation-Residual`,
-`Gotenberg-Remediation-Rolled-Back`.
+`Gotenberg-Trace`, `Gotenberg-Version`, `Gotenberg-Queue-Time` (ms passées en file), `Traceparent`,
+`Gotenberg-Remediation-Residual`, `Gotenberg-Remediation-Rolled-Back`, et `Gotenberg-File-Order-Applied`
+(ordre réellement utilisé, voir `docs/05` #11).
 
 ## Nommage des sorties
 
@@ -191,3 +192,16 @@ toutes les pages. Une page hors bornes ou une sélection vide → 400.
 Les stages traitent les PDF dans l'ordre **alphanumérique des noms de fichiers**. C'est une décision
 surprenante (elle ignore l'ordre d'upload) et une source classique de bugs côté appelant ; voir
 `docs/05-improvements.md`, amélioration #11.
+
+## Écarts assumés de gotenberg-rs
+
+Cette référence décrit le contrat Gotenberg 9, qui reste la cible. L'implémentation de ce dépôt s'en
+écarte volontairement sur cinq points, chacun couvert par un test (`docs/07-parity-and-roadmap.md`) :
+
+| Sujet | gotenberg-rs |
+|---|---|
+| Corps d'erreur | `application/problem+json` (RFC 9457) par défaut, avec le texte Gotenberg exact dans `detail` ; `Accept: text/plain` renvoie ce texte seul |
+| Moteur non écrit | `501 Not Implemented`, document typé nommant la route ; aucune conversion n'est tentée et rien ne renvoie `200` |
+| Ordre des fichiers | ordre d'upload par défaut ; `Gotenberg-File-Order: alnum` pour l'ordre Gotenberg ; `Gotenberg-File-Order-Applied` dit lequel a servi |
+| `downloadFrom` | `http`/`https` uniquement, adresses privées refusées par défaut (`--deny-private-ips=false` pour l'ancien comportement) |
+| Limites | corps 50 MB, fichier 25 MB par défaut (`--api-body-limit`, `--api-max-file-size`) |

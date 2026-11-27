@@ -1,27 +1,27 @@
 # 05 — Améliorations proposées pour gotenberg-rs
 
 Objectif : **même contrat HTTP**, intérieur différent. Chaque amélioration répond à une limite identifiée
-dans `docs/04-limits.md`. La colonne « état » dit ce que la v0.1 de ce dépôt implémente déjà, le reste est
-planifié (`docs/07-parity-and-roadmap.md`).
+dans `docs/04-limits.md`. La colonne « état » décrit le code au 27/11/2026 (v0.1.0) : ✅ fait et testé,
+🟡 partiel, ⬜ planifié. Le détail vérifiable est dans `docs/07-parity-and-roadmap.md`.
 
 | # | Amélioration | Répond à | État v0.1 |
 |---|---|---|---|
 | 1 | Binaire unique statique, sans runtime à GC | limite 2, 14 | ✅ |
-| 2 | Pipeline de stages typé + machine à états | limites 7, 9, 10 | ✅ |
-| 3 | Budget mémoire/disque **par requête** | limite 2 | ✅ (disque + concurrence) |
-| 4 | File bornée, 429 immédiat + `Retry-After`, temps d'attente exposé | limite 3 | ✅ |
+| 2 | Pipeline de stages typé + machine à états | limites 7, 9, 10 | ⬜ |
+| 3 | Budget mémoire/disque **par requête** | limite 2 | 🟡 (corps + fichier) |
+| 4 | File bornée, 429 immédiat + `Retry-After`, temps d'attente exposé | limite 3 | ⬜ (`Gotenberg-Queue-Time: 0`) |
 | 5 | Erreurs structurées (RFC 9457) **et** texte compatible | limite 10 | ✅ |
-| 6 | Annulation coopérative à la déconnexion du client | limite 3 | ✅ |
-| 7 | Isolation Chromium par `BrowserContext` | limite 1 | 🟡 partiel |
-| 8 | Sécurité par défaut (SSRF, limites, corps) | limite 12 | ✅ |
-| 9 | Sorties intermédiaires supprimées au fil de l'eau, réponse en flux | limite 2 | ✅ |
-| 10 | Erreurs et logs vers **Sentry uniquement** (rétention 7 jours), pas de stack métrique | limite 13 | ✅ |
+| 6 | Annulation coopérative à la déconnexion du client | limite 3 | 🟡 (répertoire temporaire détruit à la fermeture) |
+| 7 | Isolation Chromium par `BrowserContext` | limite 1 | ⬜ |
+| 8 | Sécurité par défaut (SSRF, limites, corps) | limite 12 | 🟡 (`downloadFrom` filtré et épinglé, `file://` refusé, limites ; expansion ZIP à venir) |
+| 9 | Sorties intermédiaires supprimées au fil de l'eau, réponse en flux | limite 2 | 🟡 (fichier unique ou ZIP servi en flux ; pas encore de stages) |
+| 10 | Erreurs et logs vers **Sentry uniquement** (rétention 7 jours), pas de stack métrique | limite 13 | ⬜ |
 | 11 | Ordre des fichiers explicite (`upload` par défaut) | limite 6 | ✅ |
-| 12 | Cache optionnel par empreinte des entrées | limite 4 | ⬜ planifié |
-| 13 | Test de parité généré depuis l'OpenAPI | limite 15 | ✅ (squelette) |
-| 14 | Moteur PDF 100 % Rust, fuzzé | limite 9 | 🟡 partiel |
+| 12 | Cache optionnel par empreinte des entrées | limite 4 | ⬜ |
+| 13 | Test de parité généré depuis l'OpenAPI | limite 15 | 🟡 (table des champs générée et testée ; lecture du YAML en CI à venir) |
+| 14 | Moteur PDF 100 % Rust, fuzzé | limite 9 | ⬜ |
 | 15 | Déploiement sans Docker obligatoire | limite 14 | ✅ |
-| 16 | Rendu HTML/URL par **Obscura** par défaut (70 Mo, 30 Mo RAM) au lieu de Chromium | limite 14 | ✅ |
+| 16 | Rendu HTML/URL par **Obscura** par défaut (70 Mo, 30 Mo RAM) au lieu de Chromium | limite 14 | ⬜ |
 
 ## 1. Un binaire, zéro runtime
 

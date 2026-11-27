@@ -1,0 +1,64 @@
+# 07 — Parité et feuille de route
+
+État réel du code au 27/11/2026, version `0.1.0`. Ce document décrit ce que le binaire **fait**
+aujourd'hui, pas ce qu'il fera. Toute ligne « fait » est couverte par un test du dépôt.
+
+## Ce qui est en place
+
+| Domaine | État | Preuve |
+|---|---|---|
+| `GET /`, `GET+HEAD /health`, `GET /version`, `GET /debug` (désactivé par défaut) | fait | `tests/http.rs` |
+| Les 43 routes `POST /forms/...` du contrat, enregistrées | fait | `src/api/routes.rs` |
+| `multipart/form-data` en flux vers disque, champ par champ | fait | `tests/http.rs`, `src/api/request.rs` |
+| Champ inconnu → `400` nommant le champ ; champ obligatoire absent → `400` | fait | `tests/http.rs` |
+| Limites corps / fichier / champ texte → `413` nommant la limite | fait | `tests/http.rs` |
+| Erreurs `application/problem+json` (RFC 9457), texte Gotenberg dans `detail` | fait | `src/error.rs` |
+| `Accept: text/plain` → corps texte exact de Gotenberg | fait | `tests/http.rs` |
+| `Gotenberg-Output-Filename` (assaini, extension ajoutée) et sorties fichier/ZIP | fait, testé unitairement ; branché mais inatteignable tant qu'aucun moteur ne produit de fichier | `src/api/output.rs` |
+| `Content-Disposition` avec `filename` et `filename*=UTF-8''…` | fait, idem | `src/api/output.rs` |
+| `downloadFrom` : URL seule ou liste JSON, en-têtes par entrée, échec → `400` | fait | `tests/http.rs`, `src/api/download.rs` |
+| `downloadFrom` : filtrage des adresses privées/bouclage/link-local + épinglage DNS | fait | `tests/http.rs` |
+| `Gotenberg-Trace` (écho ou UUID), `Gotenberg-Version`, `Gotenberg-Queue-Time` | fait | `tests/http.rs` |
+| Ordre des fichiers : upload par défaut, `Gotenberg-File-Order: alnum` | fait | `src/api/request.rs` |
+| Un nom de fichier en double est suffixé, jamais écrasé | fait | `tests/http.rs` |
+| Authentification Basic et jeton Bearer statique, `/health`, `/version`, `/` exemptés | fait | `tests/http.rs` |
+| `--api-root-path` (préfixe de toutes les routes) | fait | `tests/http.rs` |
+| CLI + environnement : **l'environnement écrase le flag** | fait | `tests/shutdown.rs` |
+| Budget de requête `--api-timeout` → `503` | fait | `src/api/middleware.rs` |
+| Arrêt gracieux : SIGTERM/SIGINT, drain borné par `--api-shutdown-timeout` | fait | `tests/shutdown.rs` |
+| Binaire statique `x86_64-unknown-linux-musl` | fait | `docs/07`, CI de release |
+| Image `scratch` + `deploy/compose.yaml` | écrit, **non construit dans cet environnement** | `deploy/` |
+
+## Ce qui répond `501` aujourd'hui
+
+Toutes les conversions, parce qu'aucun moteur n'est encore écrit :
+
+| Parent Kanéo | Ce qui manque |
+|---|---|
+| #9 Moteur PDF `lopdf` | les 24 stages, la machine à états, `pipe` |
+| #10 Renderer HTML/URL | Obscura/Chrome, `convert/*`, `screenshot/*` |
+| #5 LibreOffice | `soffice`, `/forms/libreoffice/convert` |
+| #6 Sécurité avancée | expansion des `archives` (ZIP), allow-list, re-résolution après redirection |
+| #4 Budgets et file | sémaphore par moteur, `429` + `Retry-After`, annulation à la déconnexion |
+| #7 Sentry | capture des erreurs et des logs WARN/ERROR |
+| #8 Qualité | tests de parité générés depuis l'OpenAPI, corpus golden, `cargo fuzz`, CI complète |
+
+Le `501` est un document `problem+json` typé (`.../problems/unimplemented`) qui nomme la route et dit
+qu'aucune conversion n'a été tentée. Rien ne renvoie `200` pour un travail non fait.
+
+## Écarts assumés avec Gotenberg 9
+
+| Sujet | Gotenberg 9 | gotenberg-rs |
+|---|---|---|
+| Corps d'erreur | `text/plain` | `application/problem+json` par défaut, `text/plain` si `Accept: text/plain` |
+| Moteur absent | `404` (variante d'image) | `501` explicite tant que le moteur n'est pas écrit |
+| Ordre des fichiers | alphanumérique toujours | ordre d'upload, `alnum` sur demande, valeur appliquée renvoyée |
+| `--deny-private-ips` | `false` | `true` |
+| Limites corps / fichier | aucune par défaut | 50 MB / 25 MB, surchargeables |
+| Archive d'entrée (`archives`) | décompressée | acceptée comme substitut de `files`, décompression pas encore écrite → `501` |
+
+## Feuille de route
+
+L'ordre des parents Kanéo est l'ordre d'implémentation : contrat HTTP et socle (fait), packaging,
+budgets et file (#4), moteur PDF (#9), renderer (#10), LibreOffice (#5), sécurité (#6), Sentry (#7),
+qualité (#8). Les sous-tâches de chaque parent portent les critères d'acceptation.
