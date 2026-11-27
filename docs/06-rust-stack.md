@@ -31,15 +31,17 @@ Conventions de route : `/forms/chromium/convert/{url,html,markdown}`, `/forms/li
 Décision structurante : **pas de binaire externe pour éditer un PDF**. Chaque opération est une fonction
 `fn(&mut Document) -> Result<...>`, testable avec un PDF généré en mémoire (voir `tests/`).
 
-## Rendu HTML / URL : moteurs interchangeables
+## Rendu HTML / URL : Obscura, seul moteur
 
-C'est le poste le plus lourd de Gotenberg. Trois moteurs, un seul protocole de pilotage (CDP) :
+C'est le poste le plus lourd de Gotenberg. Ici, **un seul moteur de navigateur** :
 
 | Moteur | Taille | RAM | Démarrage | Usage |
 |---|---|---|---|---|
-| [`obscura`](https://github.com/h4ckf0r0day/obscura) `0.2.7` (**défaut**) | ~70 Mo | ~30 Mo | instantané | HTML/URL, Markdown, screenshots |
-| Chromium / Chrome (`--renderer chrome`) | 300+ Mo | 200+ Mo | ~2 s | échappatoire CSS longue traîne |
+| [`obscura`](https://github.com/h4ckf0r0day/obscura) `0.2.7` (**le seul**) | ~70 Mo | ~30 Mo | instantané | HTML/URL, Markdown, screenshots |
 | [`typst`](https://crates.io/crates/typst) `0.15.1` (option, sans navigateur) | ~30 Mo | ~40 Mo | instantané | Markdown et gabarits natifs, pagination déterministe |
+
+Chromium n'est pas une option : il n'est ni embarqué, ni lancé, ni téléchargé, et aucun flag ne le
+sélectionne. Les routes gardent leur préfixe Gotenberg (`/forms/chromium/*`) parce que c'est le contrat.
 
 ```rust
 #[async_trait]
@@ -50,16 +52,39 @@ pub trait HtmlRenderer: Send + Sync {
 }
 ```
 
-Obscura est piloté **par CDP**, exactement comme Chrome : `chromiumoxide` sert de client dans les deux cas,
-seul le binaire lancé diffère (`obscura serve --port 0` puis lecture du port dans `--ready-file`). Aucun code
-duplé, un seul chemin testé.
+Obscura parle **CDP**, le protocole de Chrome : `chromiumoxide` sert de client, et c'est le seul moteur
+lancé (`obscura serve --port 0` puis lecture du port dans `--ready-file`). Le nom de la crate ne doit pas
+tromper : aucun Chromium n'est installé ni démarré.
 
 `chromiumoxide` `0.9.1` : lancement du navigateur, `Target.createBrowserContext`, `Page.navigate`,
 `Page.printToPDF`, `Page.captureScreenshot`, `Runtime.evaluate`.
 
-Alternatives écartées : [`headless_chrome`](https://crates.io/crates/headless_chrome) `1.0.22` (synchrone,
-bloquant, pas de contexte isolé) ; lancer `chrome --headless --print-to-pdf` (pas de `waitForExpression`, pas
-d'en-têtes/pieds HTML, pas de contrôle des marges) ; `wkhtmltopdf` (Qt4, abandonné).
+Alternatives écartées : **Chromium lui-même**, par décision produit (300+ Mo de binaire, 200+ Mo de RAM par
+navigateur, ~2 s de démarrage, et un comportement qui casse à chaque version — voir `docs/04-limits.md` §11) ;
+[`headless_chrome`](https://crates.io/crates/headless_chrome) `1.0.22` (synchrone, bloquant, pas de contexte
+isolé) ; `wkhtmltopdf` (Qt4, abandonné).
+
+### Styles qu'Obscura ne rend pas
+
+Deux réponses, jamais une troisième :
+
+1. **Réécriture** — une passe de compatibilité transforme ce qui a un équivalent dans le sous-ensemble
+   d'Obscura avant impression : anciennes syntaxes `flex`/`float`, propriétés préfixées, unités exotiques,
+   `@page` partiel, `clip` hérité. La transformation est testée (HTML d'entrée → HTML réécrit) et ne change
+   jamais la sémantique du document, seulement sa forme.
+2. **Écart assumé** — ce qui n'a pas d'équivalent est listé ci-dessous, avec l'effet visible. Le rendu n'est
+   pas présenté comme fidèle à Chromium, et aucun statut ne prétend le contraire.
+
+| Construct | Effet dans le PDF | Réponse |
+|---|---|---|
+| `container` queries | média/`@container` ignorés, styles de base appliqués | assumé |
+| sous-grilles `subgrid` | alignement partiel sur la grille parente | assumé |
+| polices variables (axes intermédiaires) | instance par défaut utilisée | assumé |
+| `@font-face` distant non accessible | repli sur la pile `font-family` | assumé |
+| `mix-blend-mode`, `backdrop-filter` | ignorés, opacité conservée | assumé |
+
+La liste est versionnée avec la version d'Obscura épinglée : une montée de moteur relit ce tableau, et un
+test de corpus golden (`tests/corpus/`) vérifie page count et boîte de texte des documents de référence.
 
 ## Conversion bureautique
 

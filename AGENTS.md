@@ -41,8 +41,9 @@ cargo deny check                                  # licenses and advisories
 
 ## Rust conventions
 
-- Rust 2024 edition. `axum` + `tokio` for HTTP, `lopdf` for PDF, `chromiumoxide` over CDP for
-  rendering, `clap` for flags, `tracing` for logs, `sentry` + `sentry-tracing` for error capture.
+- Rust 2024 edition. `axum` + `tokio` for HTTP, `lopdf` for PDF, `chromiumoxide` as the CDP client
+  driving **Obscura** (Chromium is never launched, bundled or downloaded), `clap` for flags, `tracing`
+  for logs, `sentry` + `sentry-tracing` for error capture.
 - No `unwrap`/`expect`/`panic!` on the request path: every failure becomes a typed error mapped
   to a status code. Panics inside handlers are caught and returned as `500`.
 - CPU-bound PDF work (lopdf) runs in `spawn_blocking`, never on the async reactor.
@@ -63,6 +64,10 @@ cargo deny check                                  # licenses and advisories
 - Page numbering: splitting produces `<name>_0.pdf` (zero-based), rendering produces
   `<name>_1.png` (one-based). Do not "fix" this.
 - Upload order is the default; `Gotenberg-File-Order: alnum` sorts by filename for older clients.
+- Renderer: **Obscura only**. `/forms/chromium/*` keeps its name because it is the contract; no Chromium
+  binary, flag, dependency or fallback is ever added. A CSS construct Obscura cannot render is either
+  rewritten by the compatibility pass or listed as an accepted difference in `docs/06-rust-stack.md`.
+  It never triggers a silent fallback, and no response claims Chromium fidelity.
 
 ## Security invariants (never relax silently)
 
@@ -72,7 +77,7 @@ cargo deny check                                  # licenses and advisories
 - Budgets are checked before work starts: body size, size per file, ZIP expansion ratio, page
   count, image pixels, LibreOffice wall time. Missing budget ⇒ typed `422`/`413`, never an OOM.
 - A client disconnect cancels the work: kill the renderer subprocess, close the CDP context,
-  delete the temp directory. No orphaned Chromium or `soffice`.
+  delete the temp directory. No orphaned Obscura or `soffice`.
 
 ## Testing
 
@@ -113,7 +118,7 @@ Parent tasks (subtasks hang off these):
 | 7 | Sentry : erreurs et logs uniquement |
 | 8 | Qualité : parité, fuzz, CI |
 | 9 | Moteur PDF lopdf : les 24 stages + machine à états |
-| 10 | Renderer HTML/URL : Obscura par défaut, Chrome en option |
+| 10 | Renderer HTML/URL : Obscura uniquement, sans Chromium |
 
 Workflow:
 

@@ -22,6 +22,9 @@ Gotenberg.
 
 ### Chromium
 
+> Le préfixe de route appartient au contrat et ne change pas ; le moteur derrière n'est **pas**
+> Chromium mais [Obscura](https://github.com/h4ckf0r0day/obscura). Voir `docs/06-rust-stack.md`.
+
 | Méthode | Route |
 |---|---|
 | `POST` | `/forms/chromium/convert/url` |
@@ -127,16 +130,16 @@ présent.
 |---|---|
 | 400 | champ / stage / en-tête manquant ou invalide, ou stage en échec sur un fichier (le message nomme l'élément) |
 | 401 | identifiants absents ou faux (auth activée) |
-| 403 | URL sortante bloquée par le filtrage (page Chromium, `downloadFrom`, webhook, TSA) |
+| 403 | URL sortante bloquée par le filtrage (page chargée, `downloadFrom`, webhook, TSA) |
 | 404 | route inconnue, ou moteur absent de la variante d'image |
 | 405 | méthode non supportée (liste les méthodes valides) |
-| 409 | la page chargée par Chromium a répondu une erreur (ou un `failOn*` a échoué) |
+| 409 | la page chargée par le moteur de rendu a répondu une erreur (ou un `failOn*` a échoué) |
 | 413 | corps trop gros (`--api-body-limit`) |
 | 415 | pas de `multipart/form-data` |
 | 422 | LibreOffice a dépassé `--libreoffice-max-memory` |
-| 429 | file du moteur pleine (`--chromium-max-queue-size`, `--libreoffice-max-queue-size`) |
+| 429 | file du moteur pleine (`--renderer-max-queue-size`, `--libreoffice-max-queue-size`) |
 | 500 | autre échec (crash moteur) |
-| 503 | timeout global (`--api-timeout`, 30 s par défaut, file incluse) ou crash / mémoire Chromium |
+| 503 | timeout global (`--api-timeout`, 30 s par défaut, file incluse) ou crash / mémoire du moteur de rendu |
 | 499 | (non standard) le client a abandonné la requête |
 
 Le corps d'erreur est du **texte brut** (`text/plain; charset=UTF-8`), pas du JSON. Exemple :
@@ -205,3 +208,4 @@ Cette référence décrit le contrat Gotenberg 9, qui reste la cible. L'impléme
 | Ordre des fichiers | ordre d'upload par défaut ; `Gotenberg-File-Order: alnum` pour l'ordre Gotenberg ; `Gotenberg-File-Order-Applied` dit lequel a servi |
 | `downloadFrom` | `http`/`https` uniquement, adresses privées refusées par défaut (`--deny-private-ips=false` pour l'ancien comportement) |
 | Limites | corps 50 MB, fichier 25 MB par défaut (`--api-body-limit`, `--api-max-file-size`) |
+| Chromium | jamais lancé ni fourni ; les routes `/forms/chromium/*` gardent leur nom (contrat) et sont servies par Obscura, sans flag `--chromium-*` |

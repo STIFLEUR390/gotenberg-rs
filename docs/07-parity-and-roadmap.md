@@ -36,7 +36,7 @@ Toutes les conversions, parce qu'aucun moteur n'est encore écrit :
 | Parent Kanéo | Ce qui manque |
 |---|---|
 | #9 Moteur PDF `lopdf` | les 24 stages, la machine à états, `pipe` |
-| #10 Renderer HTML/URL | Obscura/Chrome, `convert/*`, `screenshot/*` |
+| #10 Renderer HTML/URL | Obscura (seul moteur, pas de Chromium), `convert/*`, `screenshot/*` |
 | #5 LibreOffice | `soffice`, `/forms/libreoffice/convert` |
 | #6 Sécurité avancée | expansion des `archives` (ZIP), allow-list, re-résolution après redirection |
 | #4 Budgets et file | sémaphore par moteur, `429` + `Retry-After`, annulation à la déconnexion |
@@ -56,6 +56,8 @@ qu'aucune conversion n'a été tentée. Rien ne renvoie `200` pour un travail no
 | `--deny-private-ips` | `false` | `true` |
 | Limites corps / fichier | aucune par défaut | 50 MB / 25 MB, surchargeables |
 | Archive d'entrée (`archives`) | décompressée | acceptée comme substitut de `files`, décompression pas encore écrite → `501` |
+| Moteur de rendu | Chromium, `--chromium-*` | **Obscura seul**, aucun Chromium ; routes `/forms/chromium/*` conservées ; flags `--renderer-*` |
+| CSS non supporté | n/a (Chromium) | réécrit quand un équivalent existe, sinon écart assumé et documenté (`docs/06-rust-stack.md`) |
 
 ## Feuille de route
 

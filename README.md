@@ -95,12 +95,23 @@ execution path, one process, per-request budgets, real cancellation, and a rende
 | | Gotenberg 9 | gotenberg-rs |
 |---|---|---|
 | PDF engine | `litho` (Go) | `lopdf` (Rust), fuzzed — *not written yet* |
-| HTML engine | Chromium only, ~300 MB | **Obscura** by default (~70 MB), Chrome opt-in — *not written yet* |
+| HTML engine | Chromium only, ~300 MB | **Obscura only** (~70 MB): no Chromium binary, flag or fallback, ever — *not written yet* |
 | Office engine | LibreOffice + LibreOfficeKit, always on | `soffice` subprocess, optional, `404` when absent — *not written yet* |
 | Binary | Go + external engines | one static musl binary |
 | Errors | `text/plain` | `application/problem+json` + the Gotenberg text in `detail` |
 | File order | alphabetical always | upload order, `Gotenberg-File-Order: alnum` for compatibility |
 | Telemetry | OpenTelemetry push, no `/metrics` | Sentry only (planned, #7) |
+
+### No Chromium
+
+The renderer is [Obscura](https://github.com/h4ckf0r0day/obscura) and nothing else. There is no
+`--renderer chrome`, no `--chromium-*` flag, no bundled or downloaded Chromium, and no fallback. The route
+prefix `/forms/chromium/*` stays because it is the contract.
+
+Unsupported CSS is handled one of two ways, never silently: **rewritten** into Obscura's subset when an
+equivalent exists (a compatibility pass runs before printing and is tested HTML in → HTML out), or
+**accepted** and listed in [`docs/06-rust-stack.md`](docs/06-rust-stack.md) with its visible effect. No
+response claims Chromium fidelity.
 
 The 16 targeted improvements and their status are in [`docs/05-improvements.md`](docs/05-improvements.md);
 the defects they answer are in [`docs/04-limits.md`](docs/04-limits.md).

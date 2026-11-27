@@ -12,7 +12,7 @@ dans `docs/04-limits.md`. La colonne « état » décrit le code au 27/11/2026 (
 | 4 | File bornée, 429 immédiat + `Retry-After`, temps d'attente exposé | limite 3 | ⬜ (`Gotenberg-Queue-Time: 0`) |
 | 5 | Erreurs structurées (RFC 9457) **et** texte compatible | limite 10 | ✅ |
 | 6 | Annulation coopérative à la déconnexion du client | limite 3 | 🟡 (répertoire temporaire détruit à la fermeture) |
-| 7 | Isolation Chromium par `BrowserContext` | limite 1 | ⬜ |
+| 7 | Isolation du renderer par `BrowserContext` | limite 1 | ⬜ |
 | 8 | Sécurité par défaut (SSRF, limites, corps) | limite 12 | 🟡 (`downloadFrom` filtré et épinglé, `file://` refusé, limites ; expansion ZIP à venir) |
 | 9 | Sorties intermédiaires supprimées au fil de l'eau, réponse en flux | limite 2 | 🟡 (fichier unique ou ZIP servi en flux ; pas encore de stages) |
 | 10 | Erreurs et logs vers **Sentry uniquement** (rétention 7 jours), pas de stack métrique | limite 13 | ⬜ |
@@ -21,13 +21,13 @@ dans `docs/04-limits.md`. La colonne « état » décrit le code au 27/11/2026 (
 | 13 | Test de parité généré depuis l'OpenAPI | limite 15 | 🟡 (table des champs générée et testée ; lecture du YAML en CI à venir) |
 | 14 | Moteur PDF 100 % Rust, fuzzé | limite 9 | ⬜ |
 | 15 | Déploiement sans Docker obligatoire | limite 14 | ✅ |
-| 16 | Rendu HTML/URL par **Obscura** par défaut (70 Mo, 30 Mo RAM) au lieu de Chromium | limite 14 | ⬜ |
+| 16 | Rendu HTML/URL par **Obscura** seul (70 Mo, 30 Mo RAM), sans Chromium | limite 14 | ⬜ |
 
 ## 1. Un binaire, zéro runtime
 
 Gotenberg est une image Docker de plusieurs centaines de Mo avec un runtime Go à GC. Ici : un binaire
-`musl` statique (via `x86_64-unknown-linux-musl`), plus les deux binaires externes que sont Chromium et
-LibreOffice, **optionnels et détectés au démarrage**.
+`musl` statique (via `x86_64-unknown-linux-musl`), plus les moteurs externes **optionnels** : Obscura pour
+le rendu, LibreOffice pour les documents bureautiques — détectés au démarrage, jamais téléchargés.
 
 - Pas de GC : la mémoire rendue par une requête l'est immédiatement (RAII).
 - Pas de `GOMEMLIMIT` à régler à la main.
@@ -35,7 +35,7 @@ LibreOffice, **optionnels et détectés au démarrage**.
 
 ```
 gotenberg-rs serve --api-port 3000
-gotenberg-rs check      # vérifie chromium / soffice / polices
+gotenberg-rs check      # vérifie obscura / soffice / polices
 ```
 
 ## 2. Un seul chemin, typé
@@ -99,15 +99,16 @@ En-tête de négociation : `Accept: text/plain` renvoie exactement le corps Gote
 ## 6. Annulation réelle
 
 `axum` + `tokio`: la connexion fermée annule la future de handler. Toute la chaîne la propage
-(`CancellationToken`) : navigation Chromium interrompue, `soffice` tué, stage PDF arrêté entre deux pages,
+(`CancellationToken`) : navigation Obscura interrompue, `soffice` tué, stage PDF arrêté entre deux pages,
 fichiers temporaires supprimés par `Drop`. Gotenberg annule aussi (contexte Go), mais son budget global
 partagé rend l'annulation partielle quand un autre client partageait le navigateur.
 
-## 7. Isolation Chromium
+## 7. Isolation du renderer
 
 - Un `BrowserContext` par requête : cookies, cache, permissions et `localStorage` jetés à la fin.
-- Un seul navigateur chaud par worker (démarrage rapide), mais contextes étanches.
-- `--chromium-max-contexts` par navigateur ; au-delà, un second navigateur est lancé, jamais un 503 global.
+- Un seul processus Obscura chaud par worker (démarrage instantané), mais contextes étanches.
+- `--renderer-max-contexts` par processus ; au-delà, un second processus Obscura est lancé, jamais un 503
+  global.
 - Blocage des schémas non `http(s)` et des hôtes privés **par défaut** (voir #8).
 
 ## 8. Sécurité par défaut
@@ -184,10 +185,10 @@ moteurs externes optionnels, jamais par un binaire non fuzzé appelé avec un ch
 
 ## 15. Sans Docker
 
-Le README upstream commence par `docker run`. Ici : `cargo install --path .` ou un binaire téléchargé,
-`gotenberg-rs serve`, et un `compose.yaml` fourni pour ceux qui veulent la parité d'exploitation. Chromium et
-LibreOffice sont détectés (`--chromium-bin`, `--libreoffice-bin`, `PATH`) ; absents, leurs routes répondent
-404 comme dans une variante d'image Gotenberg — le reste fonctionne.
+Le README upstream commence par `docker run`. Ici : `cargo install --path .` ou le binaire statique, et un
+`compose.yaml` fourni pour ceux qui veulent la parité d'exploitation. Obscura et LibreOffice sont détectés
+(`--renderer-bin`, `--libreoffice-bin`, `PATH`) ; absents, leurs routes répondent 404 comme dans une variante
+d'image Gotenberg — le reste fonctionne, et rien n'est téléchargé au démarrage.
 
 ## 16. Un renderer à 70 Mo : Obscura
 
@@ -196,28 +197,33 @@ démarrage. [Obscura](https://github.com/h4ckf0r0day/obscura) est un moteur de r
 CDP, qui implémente `Page.printToPDF` et `Page.captureScreenshot` : ~70 Mo de binaire, ~30 Mo de RAM,
 ~85 ms par page, démarrage instantané, licence Apache-2.0.
 
-`gotenberg-rs` l'utilise **par défaut** (`--renderer obscura`) : même protocole, donc le même code de
-pilotage ; seul le binaire lancé change (`--renderer chrome` pour revenir à Chromium).
+`gotenberg-rs` l'utilise **et c'est le seul moteur** (`--renderer obscura`, ou `none` qui fait répondre 404
+aux routes de rendu). Il n'y a **pas de Chromium**, ni en option, ni en secours : pas de binaire de 300 Mo, pas
+de flag `--renderer chrome`, pas de `--chromium-*`, aucune dépendance à un Chrome installé.
 
-Ce qui est gagné : image plus légère, démarrage immédiat, empreinte mémoire compatible avec un petit VPS.
+Ce qui est gagné : image plus légère, démarrage immédiat, empreinte mémoire compatible avec un petit VPS,
+et une seule implémentation de rendu à tester.
+
 Ce qui est perdu : le CSS de longue traîne et le rendu des polices de la plateforme peuvent différer de
-Chromium. D'où deux garde-fous :
+Chromium. La règle est explicite (voir `docs/06-rust-stack.md`) :
 
-- `--renderer chrome` documenté comme échappatoire, et `--renderer auto` qui bascule sur Chrome si Obscura
-  est absent ;
-- un test de parité visuelle optionnel (`--renderer-check`) qui compare les deux moteurs sur une page de
-  référence et signale les écarts de nombre de pages et de taille de texte.
+1. **réécrire** ce qui a un équivalent dans le sous-ensemble d'Obscura (propriétés préfixées, `float`/`flex`
+   anciens, unités exotiques, `@page` partiels) via une feuille de compatibilité appliquée avant impression ;
+2. **assumer** ce qui n'a pas d'équivalent (grilles CSS les plus récentes, `container queries`, certaines
+   polices variables) : l'écart est listé dans `docs/06-rust-stack.md`, le rendu n'est pas présenté comme
+   fidèle à Chromium, et aucun statut ne prétend le contraire.
 
 Pour les documents générés (Markdown, gabarits Typst/HTML contrôlés par l'application), cette différence est
-sans conséquence : le contenu est maîtrisé. Pour un rendu de page web arbitraire, Chromium reste le moteur de
-référence.
+sans conséquence : le contenu est maîtrisé. Pour une page web arbitraire, le contrat reste le même (mêmes
+routes, mêmes champs), seule la fidélité visuelle change — et elle est documentée.
 
 ---
 
 ## Ce qu'on ne fera pas (assumé)
 
 - **Réimplémenter LibreOffice ou un moteur de rendu.** On les pilote, on ne les réécrit pas. Obscura couvre
-  le rendu HTML/CSS courant ; Chromium reste disponible pour la longue traîne CSS.
+  le rendu HTML/CSS courant ; ce qu'il ne sait pas rendre est réécrit par la passe de compatibilité ou
+  documenté comme écart assumé, jamais délégué à Chromium.
 - **PDF/A garanti.** La conformité se prouve par un validateur (veraPDF), pas par un flag. On expose un
   validateur optionnel et on refuse de mentir : sans validateur, `remediate` renvoie `residual: null` et un
   avertissement, jamais un faux `0`.
