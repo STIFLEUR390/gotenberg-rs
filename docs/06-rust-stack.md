@@ -1,0 +1,150 @@
+# 06 — Stack Rust retenue
+
+Versions vérifiées sur l'API crates.io le 27/11/2026 (`max_stable_version`). Toute montée de version
+majeure doit passer par le test de parité (`docs/05-improvements.md` #13).
+
+## Cœur HTTP
+
+| Crate | Version | Pourquoi |
+|---|---|---|
+| [`axum`](https://crates.io/crates/axum) | `0.8.9` | handlers typés, extracteurs, `Multipart` intégré, compatible tower. Écosystème le plus actif ; `actix-web` aurait imposé son propre runtime et un modèle d'extracteurs moins composable. |
+| [`tokio`](https://crates.io/crates/tokio) | `1.54.1` | runtime, `Semaphore`, `CancellationToken`, `spawn_blocking` pour le CPU PDF. |
+| [`tower`](https://crates.io/crates/tower) / [`tower-http`](https://crates.io/crates/tower-http) | `0.7.1` | `TraceLayer`, `RequestBodyLimitLayer`, `TimeoutLayer`, `CatchPanicLayer` : les limites sont des middlewares, pas du code métier. |
+| [`multipart`](https://crates.io/crates/multipart) | fourni par axum | parsing `multipart/form-data` en flux, champ par champ, sans charger tout le corps. |
+| [`serde`](https://crates.io/crates/serde) / [`serde_json`](https://crates.io/crates/serde_json) | `1.0.154` | stages typés, erreurs RFC 9457, `downloadFrom`. |
+| [`mime_guess`](https://crates.io/crates/mime_guess) | `2` | `Content-Type` des sorties. |
+
+Conventions de route : `/forms/chromium/convert/{url,html,markdown}`, `/forms/libreoffice/convert`,
+`/forms/pdf/{op}`, `/forms/pdf/pipe`, `/health`, `/version`, `/debug`.
+
+## Moteur PDF
+
+| Crate | Version | Rôle |
+|---|---|---|
+| [`lopdf`](https://crates.io/crates/lopdf) | `0.47.0` | lecture/écriture PDF, pages, streams, merge, split, métadonnées, chiffrement (RC4/AES), extraction de texte. **Pur Rust**, pas de C. |
+| `flate2` (via lopdf) | — | compression des streams. |
+| [`image`](https://crates.io/crates/image) | `0.25.10` | décodage des PNG/JPEG pour `stamp-image`. |
+| [`printpdf`](https://crates.io/crates/printpdf) | `0.13.0` | *non retenu en v0.1* : excellent pour **créer** un PDF (polices, TTF, positioning), mais ne réécrit pas un PDF existant. Sera utilisé pour `stamp-text` avec polices CJK/TTF, là où le XObject + Base-14 de lopdf ne suffit pas. |
+| [`pdfium-render`](https://crates.io/crates/pdfium-render) | `0.9.6` | *non retenu* : rendu raster de très haute qualité, mais impose `libpdfium` (C++). Option de build `--features pdfium` pour `render` quand la fidélité d'impression prime. |
+| [`lopdf` extract] | — | `extract-text` en v0.1 ; `pdftotext` (poppler) en option pour la fidélité de mise en page. |
+
+Décision structurante : **pas de binaire externe pour éditer un PDF**. Chaque opération est une fonction
+`fn(&mut Document) -> Result<...>`, testable avec un PDF généré en mémoire (voir `tests/`).
+
+## Rendu HTML / URL : moteurs interchangeables
+
+C'est le poste le plus lourd de Gotenberg. Trois moteurs, un seul protocole de pilotage (CDP) :
+
+| Moteur | Taille | RAM | Démarrage | Usage |
+|---|---|---|---|---|
+| [`obscura`](https://github.com/h4ckf0r0day/obscura) `0.2.7` (**défaut**) | ~70 Mo | ~30 Mo | instantané | HTML/URL, Markdown, screenshots |
+| Chromium / Chrome (`--renderer chrome`) | 300+ Mo | 200+ Mo | ~2 s | échappatoire CSS longue traîne |
+| [`typst`](https://crates.io/crates/typst) `0.15.1` (option, sans navigateur) | ~30 Mo | ~40 Mo | instantané | Markdown et gabarits natifs, pagination déterministe |
+
+```rust
+#[async_trait]
+pub trait HtmlRenderer: Send + Sync {
+    async fn render(&self, job: RenderJob, cancel: CancellationToken) -> Result<Output>;
+    fn capabilities(&self) -> Caps;   // printToPDF? headers/footers? screenshots?
+    fn name(&self) -> &'static str;
+}
+```
+
+Obscura est piloté **par CDP**, exactement comme Chrome : `chromiumoxide` sert de client dans les deux cas,
+seul le binaire lancé diffère (`obscura serve --port 0` puis lecture du port dans `--ready-file`). Aucun code
+duplé, un seul chemin testé.
+
+`chromiumoxide` `0.9.1` : lancement du navigateur, `Target.createBrowserContext`, `Page.navigate`,
+`Page.printToPDF`, `Page.captureScreenshot`, `Runtime.evaluate`.
+
+Alternatives écartées : [`headless_chrome`](https://crates.io/crates/headless_chrome) `1.0.22` (synchrone,
+bloquant, pas de contexte isolé) ; lancer `chrome --headless --print-to-pdf` (pas de `waitForExpression`, pas
+d'en-têtes/pieds HTML, pas de contrôle des marges) ; `wkhtmltopdf` (Qt4, abandonné).
+
+## Conversion bureautique
+
+`soffice --headless --convert-to pdf` en sous-processus, profil utilisateur jetable par appel
+(`-env:UserInstallation=file:///tmp/...`) pour éviter les verrous, `SIGKILL` au timeout. **Optionnel** :
+absent, les routes `/forms/libreoffice/*` répondent 404, comme une variante d'image Gotenberg sans
+LibreOffice.
+
+Piste légère pour les documents simples : `pandoc` + `typst` (docx/odt → PDF) coûte ~50 Mo au lieu de
+~500 Mo, au prix de la fidélité de mise en page. Non implémenté en v0.1 ; décrit dans
+`docs/07-parity-and-roadmap.md`.
+
+Alternative écartée : lier LibreOfficeKit en C++ (ce que fait `lok` côté Gotenberg) — gain de latence réel,
+mais surface C++ et ABI fragile, pour une dépendance qu'on cherche justement à rendre optionnelle.
+
+## Markdown
+
+| Crate | Version | Rôle |
+|---|---|---|
+| [`pulldown-cmark`](https://crates.io/crates/pulldown-cmark) | `0.13.6` | Markdown → HTML (CommonMark + tables + footnotes). |
+
+Le HTML produit est **assaini** avant impression :
+
+| Crate | Version | Rôle |
+|---|---|---|
+| [`ammonia`](https://crates.io/crates/ammonia) | `4` | assainissement HTML (équivalent de `bluemonday` chez Gotenberg), listes d'attributs autorisés. |
+
+## Sorties composites
+
+| Crate | Version | Rôle |
+|---|---|---|
+| [`zip`](https://crates.io/crates/zip) | `9.8.2` | ZIP de sortie (split, render, extract-*, plusieurs fichiers) et lecture des `archives`. |
+| [`tempfile`](https://crates.io/crates/tempfile) | `3.27.0` | spool disque par requête, supprimé par `Drop`. |
+| [`tokio-util`](https://crates.io/crates/tokio-util) | `0.7.20` | `CancellationToken`, `ReaderStream` (corps de réponse en flux). |
+| [`bytes`](https://crates.io/crates/bytes) | `1` | buffers sans copie. |
+
+## Téléchargements (`downloadFrom`) et webhooks
+
+| Crate | Version | Rôle |
+|---|---|---|
+| [`reqwest`](https://crates.io/crates/reqwest) | `0.13.5` | client HTTP, `rustls` (pas d'OpenSSL), redirections contrôlées, proxy. |
+| [`url`](https://crates.io/crates/url) | `2` | parsing et comparaison d'URL. |
+
+Filtrage SSRF maison (pas de crate dédiée fiable) : résolution DNS, refus loopback / RFC1918 / link-local /
+ULA, re-résolution après redirection, `--download-from-max-redirects`.
+
+## Observabilité : Sentry, rien d'autre
+
+| Crate | Version | Rôle |
+|---|---|---|
+| [`sentry`](https://crates.io/crates/sentry) | `0.49.6` | capture des erreurs et des logs, `--sentry-dsn` optionnel |
+| [`sentry-tracing`](https://crates.io/crates/sentry-tracing) | `0.49.6` | branche `tracing` sur Sentry (WARN/ERROR, breadcrumbs) |
+| [`tracing`](https://crates.io/crates/tracing) / `tracing-subscriber` | `0.1.44` | logs console JSON, `RUST_LOG` |
+
+Pas d'OpenTelemetry, pas de Prometheus, pas de `/metrics`. La rétention de 7 jours est un réglage du projet
+Sentry (voir `deploy/sentry.md`) ; le binaire, lui, n'expose aucune donnée en dehors de sa console et du DSN
+configuré. Les champs sensibles (contenu de fichiers, `Authorization`, cookies) sont explicitement retirés
+avant l'envoi : `before_send` filtre les en-têtes et tronque les URLs.
+
+## Configuration et CLI
+
+| Crate | Version | Rôle |
+|---|---|---|
+| [`clap`](https://crates.io/crates/clap) | `4.5` | flags `--api-port`, `--api-timeout`… **et** variables d'environnement (`API_PORT`) via `env`, exactement la convention Gotenberg. |
+| [`humantime`](https://crates.io/crates/humantime) | `2` | durées `30s`, `5m`. |
+| [`byte-unit`](https://crates.io/crates/byte-unit) | `5` | tailles `5MB`, `1GB`. |
+
+## Qualité
+
+| Outil | Usage |
+|---|---|
+| `cargo nextest` | tests rapides. |
+| `cargo fuzz` (libFuzzer) | parseur PDF, sélecteurs de pages, décodeur de stages. |
+| `cargo clippy -- -D warnings` | CI. |
+| `cargo deny` | licences + CVE des dépendances. |
+| `cargo-audit` | vulnérabilités. |
+
+## Ce qui n'a pas de crate satisfaisant
+
+- **PDF/A remediation** : aucun crate Rust ne convertit un PDF arbitraire en PDF/A vérifié. Trois options,
+  toutes hors v0.1 : veraPDF en sous-processus (Java), `ghostscript` (`-dPDFA`), ou écrire les corrections
+  soi-même (ICC OutputIntent, XMP, fontes embarquées) — c'est un projet en soi. D'où la position :
+  `remediate` **valide** et **rapporte**, il ne prétend pas corriger.
+- **Signature PAdES** : `openssl`/`rsa` + structuration CMS à la main est faisable ; la v0.1 expose la route
+  et répond 501 avec un message explicite, plutôt qu'une signature non conforme.
+- **Horodatage RFC 3161** : idem (`reqwest` + parseur ASN.1 via `der`/`x509-cert` si on l'implémente).
+
+Ces trois-là sont les seuls endroits où Gotenberg (via litho) restera devant en v1.
