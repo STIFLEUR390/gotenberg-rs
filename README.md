@@ -59,6 +59,12 @@ sudo apt install musl-tools          # aws-lc-sys/ring compile C for musl
 cargo build --release --target x86_64-unknown-linux-musl
 ```
 
+**Size budget: 200 MB.** The release binary must stay under 200 MB, enforced by
+`.github/workflows/release.yml`; the Docker image is that binary plus a CA bundle and `/tmp`, so the
+two move together. Today: 11 MB. LibreOffice is **not** shipped in the image (a full install is around
+500 MB): `/forms/libreoffice/convert` answers `404` unless `--libreoffice-bin` points at a binary you
+provide, which is also how a Gotenberg image variant without LibreOffice behaves.
+
 Container, on an empty `scratch` image (CA bundle and a writable `/tmp` only):
 
 ```bash

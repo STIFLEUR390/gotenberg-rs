@@ -125,6 +125,10 @@ docs/reference/     vendored Gotenberg 9 OpenAPI, source of truth for the surfac
 - Budgets are checked while reading, before any work: body size, size per file, text field size, and
   later ZIP ratio, page count, image pixels, LibreOffice wall time. Missing budget ⇒ typed
   `413`/`422`, never an OOM.
+- **Image budget: 200 MB**, enforced in `.github/workflows/release.yml` (the image is the static binary
+  plus a CA bundle). Adding a dependency that pushes the release binary past it is a refusal, not a
+  discussion: `office2pdf` fits (82 MB measured), LibreOffice does not (~500 MB) and stays an optional
+  external binary behind `--libreoffice-bin`, `404` without it.
 - A client disconnect cancels the work: kill the renderer subprocess, close the CDP context, delete the
   temp directory. No orphaned Obscura or `soffice`.
 

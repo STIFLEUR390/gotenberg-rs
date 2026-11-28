@@ -154,6 +154,29 @@ Les contreparties, à vérifier avant d'engager quoi que ce soit :
 Priorité proposée : d'abord un spike sur `pdfcraft-engine` (le cœur du produit, #9), puis la question
 Office. Kanéo #9 et #5 portent les critères d'acceptation.
 
+**Blocage vérifié (28/11/2026)** : `cargo add pdfcraft-engine --git …` puis `cargo check` **échoue**
+hors de leur workspace. Leur `Cargo.toml` racine contient un `[patch.crates-io]` qui remplace `krilla` et
+`hayro` (et ses sous-crates) par des forks dans `craft-libs` ; sans ce patch, `craft-pdf` ne compile pas
+(`ColorReplacement`, `Cancellation`, `DecodeLimits` absents de `hayro` 0.7.1 publié). Consommer ces
+crates exige donc de recopier ce bloc de patch, revs comprises, et de le maintenir à chaque montée.
+
+### Budget de taille : 200 Mo, et ce que ça décide
+
+Le binaire de release (et donc l'image `scratch`, qui n'est que ce binaire plus un bundle CA) doit rester
+sous **200 Mo**. Mesures du 27-28/11/2026, sur cette machine :
+
+| Option | Poids | Verdict |
+|---|---|---|
+| Aujourd'hui (contrat HTTP + LibreOffice optionnel) | 11 Mo | ✅ |
+| + `office2pdf` lié (polices Typst embarquées) | 82 Mo (93 Mo au total) | ✅ tient, avec de la marge |
+| + `office2pdf` en binaire externe (archive musl publiée) | 33,7 Mo compressé | ✅ tient, mais réintroduit un sous-processus |
+| LibreOffice installé dans l'image | ~500 Mo | ❌ hors budget, reste externe et optionnel (`--libreoffice-bin`, sinon 404) |
+| `pdfcraft-engine` | non mesuré (bloqué, voir ci-dessus) | à chiffrer dans le spike |
+
+Conséquence : **PDF reste**, Word peut rester si on accepte ~82 Mo de binaire ; ce qui est exclu par le
+budget, c'est d'embarquer LibreOffice. Le plafond est vérifié automatiquement dans le workflow de
+release, pas seulement noté ici.
+
 Alternative écartée : lier LibreOfficeKit en C++ (ce que fait `lok` côté Gotenberg) — gain de latence réel,
 mais surface C++ et ABI fragile, pour une dépendance qu'on cherche justement à rendre optionnelle.
 

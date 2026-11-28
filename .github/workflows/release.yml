@@ -26,6 +26,17 @@ jobs:
       - run: cargo test
       - run: cargo build --release --target x86_64-unknown-linux-musl
 
+      # Hard budget: the image is the binary plus a CA bundle, so the binary is the metric.
+      - name: Enforce the 200 MB budget
+        run: |
+          binary=target/x86_64-unknown-linux-musl/release/gotenberg-rs
+          size=$(stat -c%s "$binary")
+          echo "release binary: $size bytes ($((size / 1024 / 1024)) MiB)"
+          if [ "$size" -gt 200000000 ]; then
+            echo "::error::release binary is $size bytes, above the 200 MB budget"
+            exit 1
+          fi
+
       - name: Package
         run: |
           cd target/x86_64-unknown-linux-musl/release
