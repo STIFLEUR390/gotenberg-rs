@@ -25,7 +25,7 @@ One static binary. No Docker required. No Go toolchain. No `chromedp` pin.
 | Auth | HTTP Basic and a static bearer token; `/`, `/health`, `/version` stay public |
 | Lifecycle | `--api-root-path`, environment overrides flags, SIGTERM/SIGINT drain bounded by `--api-shutdown-timeout` |
 | Telemetry | Sentry (Rustrak) when `SENTRY_DSN` is set: one event per reportable `5xx`, `WARN`/`ERROR` logs, panics — never `4xx`, `501`, bodies or headers |
-| Engineers | `/forms/libreoffice/convert` converts documents when `soffice` is found (`--libreoffice-bin` or `PATH`); absent ⇒ `404`, like a Gotenberg variant without LibreOffice |
+| Office | `/forms/libreoffice/convert` uses `soffice` when it is found (`--libreoffice-bin` or `PATH`); otherwise the built-in `office2pdf` engine converts `.docx`/`.xlsx`/`.pptx` in-process. ODF and legacy formats without `soffice` answer `501`, naming LibreOffice |
 | Queues | per-engine slots (`--libreoffice-max-queue-size`), `429` + `Retry-After: 1` when full, never a silent wait |
 | Archives | `archives` ZIPs are expanded under limits: 10 000 entries, ×20 expansion ratio, total ≤ body limit, one level, base names only |
 
@@ -61,9 +61,10 @@ cargo build --release --target x86_64-unknown-linux-musl
 
 **Size budget: 200 MB.** The release binary must stay under 200 MB, enforced by
 `.github/workflows/release.yml`; the Docker image is that binary plus a CA bundle and `/tmp`, so the
-two move together. Today: 11 MB. LibreOffice is **not** shipped in the image (a full install is around
-500 MB): `/forms/libreoffice/convert` answers `404` unless `--libreoffice-bin` points at a binary you
-provide, which is also how a Gotenberg image variant without LibreOffice behaves.
+two move together. Today: **~93 MB**, most of it the bundled Typst fonts that make in-process Office
+conversion work. LibreOffice is **not** shipped in the image (a full install is around 500 MB): the
+[vendored OpenAPI](docs/reference/openapi-gotenberg-9.yaml) route still accepts `--libreoffice-bin` for
+ODF and legacy formats, which is also how a Gotenberg image variant without LibreOffice behaves.
 
 Container, on an empty `scratch` image (CA bundle and a writable `/tmp` only):
 

@@ -129,18 +129,69 @@ fn zip_names(bytes: &[u8]) -> Vec<String> {
         .collect()
 }
 
+/// A minimal valid DOCX: one paragraph, enough for office2pdf to lay out a page.
+fn docx() -> Vec<u8> {
+    archive(&[
+        (
+            "[Content_Types].xml",
+            br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#,
+        ),
+        (
+            "_rels/.rels",
+            br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"#,
+        ),
+        (
+            "word/document.xml",
+            br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:body><w:p><w:r><w:t>Hello from office2pdf</w:t></w:r></w:p></w:body>
+</w:document>"#,
+        ),
+    ])
+}
+
 #[tokio::test]
-async fn libreoffice_is_404_when_no_binary_is_configured() {
-    let (status, _, body) = send(
-        app(&["--libreoffice-bin", "/nonexistent/soffice"]),
+async fn a_docx_is_converted_without_soffice() {
+    // No --libreoffice-bin: the built-in office2pdf engine must carry the route.
+    let (status, headers, body) = send(
+        app(&[]),
         request(
             "/forms/libreoffice/convert",
-            &[("files", Some("report.docx"), b"docx")],
+            &[("files", Some("report.docx"), &docx())],
         ),
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert!(String::from_utf8_lossy(&body).contains("LibreOffice is not available"));
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(headers[header::CONTENT_TYPE], "application/pdf");
+    assert_eq!(
+        headers[header::CONTENT_DISPOSITION],
+        "attachment; filename=\"report.docx.pdf\""
+    );
+    assert!(body.starts_with(b"%PDF"));
+}
+
+#[tokio::test]
+async fn an_unsupported_format_without_soffice_names_libreoffice() {
+    let (status, _, body) = send(
+        app(&[]),
+        request(
+            "/forms/libreoffice/convert",
+            &[("files", Some("report.odt"), b"odt bytes")],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    let body = String::from_utf8_lossy(&body);
+    assert!(body.contains("report.odt"), "{body}");
+    assert!(body.contains("--libreoffice-bin"), "{body}");
 }
 
 #[tokio::test]
@@ -334,12 +385,11 @@ async fn a_zip_bomb_is_a_413_not_an_oom() {
 }
 
 #[tokio::test]
-async fn health_reports_whether_libreoffice_is_available() {
+async fn health_reports_which_office_engine_serves_the_route() {
     let temp = tempfile::TempDir::new().unwrap();
     let soffice = fake_soffice(temp.path(), "0");
-    let app = app(&["--libreoffice-bin", soffice.to_str().unwrap()]);
     let (status, _, body) = send(
-        app,
+        app(&["--libreoffice-bin", soffice.to_str().unwrap()]),
         Request::builder()
             .uri("/health")
             .body(Body::empty())
@@ -348,8 +398,20 @@ async fn health_reports_whether_libreoffice_is_available() {
     .await;
     assert_eq!(status, StatusCode::OK);
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(json["details"]["engines"]["libreoffice"], "ready");
+    assert_eq!(json["details"]["engines"]["libreoffice"], "libreoffice");
     assert_eq!(json["details"]["engines"]["pdf"], "not-implemented");
+
+    // Without soffice the built-in engine carries the route, and says so.
+    let (_, _, body) = send(
+        app(&[]),
+        Request::builder()
+            .uri("/health")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["details"]["engines"]["libreoffice"], "office2pdf");
 }
 
 #[tokio::test]

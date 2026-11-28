@@ -5,6 +5,7 @@
 //! document, never by pretending.
 
 pub mod libreoffice;
+pub mod office;
 
 use std::path::PathBuf;
 
@@ -14,9 +15,85 @@ use crate::{
     error::Error,
 };
 
+/// Documented LibreOffice fields this project does not implement yet. They are accepted by the
+/// route table, so refusing them is on us: `501` naming the field, never a silent ignore.
+///
+/// Generated from the vendored OpenAPI: every property of `/forms/libreoffice/convert` except
+/// `files`, `archives` and `downloadFrom`. The spec has no `merge` field — several documents
+/// simply answer a ZIP unless a `merge` stage joins them, and `stages` sits in this list.
+const UNSUPPORTED_OFFICE_FIELDS: &[&str] = &[
+    "stages",
+    "password",
+    "locale",
+    "paperSize",
+    "paperWidth",
+    "paperHeight",
+    "landscape",
+    "nativePages",
+    "singlePage",
+    "skipEmptyPages",
+    "updateIndexes",
+    "showTrackedChanges",
+    "exportFormFields",
+    "allowDuplicateFieldNames",
+    "nativeBookmarks",
+    "exportBookmarksToPdfDestination",
+    "exportPlaceholders",
+    "exportNotes",
+    "exportNotesInMargin",
+    "exportNotesPages",
+    "exportOnlyNotesPages",
+    "exportHiddenSlides",
+    "useTransitionEffects",
+    "convertOooTargetToPdfTarget",
+    "exportLinksRelativeFsys",
+    "addOriginalDocumentAsStream",
+    "nativeQuality",
+    "nativeLosslessImageCompression",
+    "nativeReduceImageResolution",
+    "nativeMaxImageResolution",
+    "nativeWatermarkText",
+    "nativeWatermarkColor",
+    "nativeWatermarkFontSize",
+    "nativeWatermarkRotation",
+    "nativeWatermarkFont",
+    "nativeTiledWatermarkText",
+    "nativePdfa",
+    "nativePdfua",
+    "nativeTaggedPdf",
+    "initialView",
+    "initialPage",
+    "magnification",
+    "zoom",
+    "pageLayout",
+    "openBookmarkLevels",
+    "resizeWindowToInitialPage",
+    "centerWindow",
+    "openInFullScreenMode",
+    "displayPDFDocumentTitle",
+    "hideViewerMenubar",
+    "hideViewerToolbar",
+    "hideViewerWindowControls",
+];
+
+fn reject_unsupported(job: &Job) -> Result<(), Error> {
+    for field in UNSUPPORTED_OFFICE_FIELDS {
+        if job.field(field).is_some() {
+            return Err(Error::Unimplemented(format!(
+                "Invalid form data: form field '{field}' is part of the Gotenberg contract but \
+                 its LibreOffice option is not implemented yet: no conversion was attempted"
+            )));
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug)]
 pub struct Engines {
+    /// Optional, operator provided; wins when present because it covers ODF and legacy formats.
     pub libreoffice: Option<libreoffice::LibreOffice>,
+    /// Always built in: the in-process fallback that makes the route work in the scratch image.
+    pub office: office::Office,
 }
 
 impl Engines {
@@ -37,26 +114,28 @@ impl Engines {
                 None
             }
         };
-        Self { libreoffice }
+        Self {
+            libreoffice,
+            office: office::Office::new(capacity),
+        }
     }
 
-    pub fn libreoffice_status(&self) -> &'static str {
+    /// What actually serves `/forms/libreoffice/convert` right now.
+    pub fn office_status(&self) -> &'static str {
         if self.libreoffice.is_some() {
-            "ready"
+            "libreoffice"
         } else {
-            "absent"
+            "office2pdf"
         }
     }
 
     pub async fn convert(&self, job: &Job, config: &Config) -> Result<Vec<Output>, Error> {
         match job.route.path {
+            // soffice first when configured: full format support and the closest fidelity.
+            // Otherwise the built-in OOXML engine, so a scratch image can still convert.
             "/forms/libreoffice/convert" => match &self.libreoffice {
                 Some(engine) => engine.convert(job, config).await,
-                None => Err(Error::NotFound(
-                    "LibreOffice is not available on this server: install it or pass \
-                     --libreoffice-bin, as with a Gotenberg image variant without LibreOffice"
-                        .into(),
-                )),
+                None => self.office.convert(job, config).await,
             },
             other => Err(Error::Unimplemented(format!(
                 "{other} is part of the Gotenberg 9 contract, but its engine is not implemented \
@@ -117,7 +196,7 @@ mod tests {
     fn detection_reports_the_configured_binary() {
         let config = Config::parse_from(["gotenberg-rs", "--libreoffice-bin", "/nonexistent"]);
         let engines = Engines::detect(&config);
-        assert_eq!(engines.libreoffice_status(), "absent");
+        assert_eq!(engines.office_status(), "office2pdf");
     }
 
     #[test]
@@ -133,6 +212,6 @@ mod tests {
         let config =
             Config::parse_from(["gotenberg-rs", "--libreoffice-bin", bin.to_str().unwrap()]);
         let engines = Engines::detect(&config);
-        assert_eq!(engines.libreoffice_status(), "ready");
+        assert_eq!(engines.office_status(), "libreoffice");
     }
 }

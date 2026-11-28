@@ -95,70 +95,36 @@ count et boîte de texte des documents de référence.
 absent, les routes `/forms/libreoffice/*` répondent 404, comme une variante d'image Gotenberg sans
 LibreOffice.
 
-### Alternatives pure-Rust évaluées (27/11/2026)
+### Moteur OOXML embarqué : `office2pdf` (décision du 28/11/2026)
 
-Aucune ne remplace LibreOffice ; la question est de savoir si l'une couvre le cas courant OOXML sans
-sous-processus.
+Le budget image (200 Mo) exclut LibreOffice (~500 Mo installé). Sans bibliothèque embarquée, l'image
+`scratch` n'aurait donc **aucune** conversion Office. `office2pdf` 0.11.1 (Apache-2.0) est retenu et
+branché :
 
-| Piste | Réalité vérifiée |
+| Fait vérifié | Valeur |
 |---|---|
-| [`office2pdf`](https://crates.io/crates/office2pdf) `0.11.1` | Apache-2.0. DOCX + XLSX + PPTX → PDF via Typst, PDF/A-2b, polices embarquées, binaires musl statiques publiés. Actif (153★, push du 23/11/2026). **522 crates** dans l'arbre, dont 68 de l'écosystème Typst. Mesuré ici, build release musl : **37 min à froid**, 18 s ensuite, et un binaire statique de **82 Mo** (contre 11 Mo aujourd'hui) avec les polices Typst embarquées ; un DOCX minimal converti correctement en PDF 1 page. `default-features = false` retire ces polices (taille plus faible, mais il faut alors fournir les fontes). **OOXML uniquement** : ni ODF (`.odt`/`.ods`/`.odp`), ni formats hérités (`.doc`/`.xls`/`.ppt`), ni `.rtf` en entrée (`Supported Formats` ne liste que docx/pptx/xlsx). |
-| [`dxpdf`](https://crates.io/crates/dxpdf) `0.8.1` | MIT. DOCX seulement. S'appuie sur **Skia (C++)**, ce qui casse l'objectif binaire musl statique + image `scratch` (Skia doit être compilé pour musl). 56★, dernier push 22/09/2026. |
-| [`docxide-pdf`](https://crates.io/crates/docxide-pdf) `0.22.0` | Apache-2.0. DOCX seulement, présenté comme **expérimental**. 27★, actif. |
-| `pandoc` + `typst` | `pandoc` est externe (Haskell, ~150 Mo) : ce n'est pas une bibliothèque Rust, et cela refait un sous-processus. |
+| Formats | `.docx`, `.xlsx`, `.pptx` uniquement (ni ODF, ni `.doc/.xls/.ppt`, ni `.rtf` en entrée) |
+| Poids | 82 Mo mesurés pour la partie office2pdf, polices Typst embarquées comprises |
+| Build release musl | 37 min à froid, 18 s ensuite (522 crates) |
+| Conversion | vérifiée sur un DOCX minimal (PDF 1 page) puis par un test du dépôt |
+| Rôle | **toujours embarqué** ; `soffice` reste prioritaire quand il est configuré |
 
-Conclusion : la seule architecture « zéro binaire externe » réaliste est `office2pdf` pour
-**docx/xlsx/pptx**, avec LibreOffice conservé pour ODF et les formats hérités — donc deux moteurs à
-maintenir et une fidélité à mesurer document par document. Décision non prise : voir Kanéo #5
-(sous-tâche « évaluer office2pdf »).
+Ordre de service de `/forms/libreoffice/convert` :
 
-Si on préfère ne rien compiler de Typst, `office2pdf` publie des binaires musl statiques (archive de
-33,7 Mo compressée, release `v0.11.1`) : plus de build de 37 min, mais on réintroduit un sous-processus
-et la même couverture OOXML seulement.
+1. `soffice` trouvé (`--libreoffice-bin`/`LIBREOFFICE_BIN` ou `PATH`) → LibreOffice traite tout, ODF et
+   formats hérités compris, avec la fidélité la plus proche ;
+2. sinon → `office2pdf` pour `docx`/`xlsx`/`pptx` ;
+3. sinon (`.odt`, `.doc`, …) → `501` nommant LibreOffice, jamais un faux succès.
 
-### Écosystème ArtCraft (storytold) — les pistes les plus proches du problème
+Pistes écartées le 28/11/2026, sur des faits et non des impressions :
 
-Trois applications libres, `MIT OR Apache-2.0`, très actives (push du jour), écrites en Rust pur, avec
-un découpage en crates **sans dépendance UI** pour les moteurs :
-
-| Projet | Version | ★ | Crates utiles |
-|---|---|---|---|
-| [`pdfcraft`](https://github.com/storytold/pdfcraft) | 0.22.0 | 22k | `pdfcraft-engine` (façade session/documents), `-organize` (split, merge, rotate, extraire), `-crypt`, `-optimize`, `-render`, `-export`, `-sign`, `-redact`, `-forms`, `-xfa`, `-preflight`, `-ocr`, `-compare` |
-| [`wordcraft`](https://github.com/storytold/wordcraft) | 0.19.1 | 18.7k | `wordcraft-docx` (lecture OOXML), `-layout`, `-render`, `-pdf` (export krilla : polices sous-ensemblées, liens, outline, tagging) |
-| [`gridcraft`](https://github.com/storytold/gridcraft) | 0.19.1 | 7.9k | `gridcraft-xlsx`, `-calc`, `-formula`, `-chart`, `-pdf` |
-
-Les dépendances de `wordcraft-pdf` et `pdfcraft-engine` ont été inspectées : ni egui, ni framework UI —
-ce sont des bibliothèques de moteur, pas des morceaux d'application.
-
-Ce que ça change pour nous :
-
-- **#9 (moteur PDF)** : `pdfcraft-engine` couvre presque un-pour-un les stages Gotenberg (organize =
-  split/merge/rotate/select, crypt = encrypt/decrypt, optimize, render, export, signer, redacter,
-  formulaires). C'est la piste la plus courte pour les 24 stages, à la place d'un lopdf écrit à la main.
-- **Office → PDF** : `wordcraft-*` et `gridcraft-*` donnent un chemin **in-process** docx/xlsx → PDF
-  (docx → doc → layout → pdf), toujours OOXML seulement.
-
-Les contreparties, à vérifier avant d'engager quoi que ce soit :
-
-- **pas de crates.io** : ce sont des crates de workspace, à consommer par
-  `{ git = "https://github.com/storytold/<app>", rev = "<sha>" }`, avec leurs propres dépendances
-  `craft-libs` épinglées à un autre sha. Pas de semver, API mouvante, milliers d'issues ouvertes —
-  c'est le prix d'un moteur gratuit.
-- **pas de binaire CLI dans les releases** : `pdfcraft-cli`, `wordcraft-cli`, `gridcraft-cli` existent
-  dans les workspaces mais seules les applications (AppImage/deb/flatpak) sont publiées. Utiliser un
-  CLI voudrait dire le compiler nous-mêmes.
-- **nommage** : les crates `pdfcraft`, `wordcraft`, `gridcraft` sur crates.io appartiennent à d'autres
-  projets (`pdfcraft-pdf` 0.8.1 vient de `JiayiLuoJarvis/pdfcraft`, pas de storytold).
-- **poids et build non mesurés** : la pile `krilla` + polices n'a pas été compilée ici.
-
-Priorité proposée : d'abord un spike sur `pdfcraft-engine` (le cœur du produit, #9), puis la question
-Office. Kanéo #9 et #5 portent les critères d'acceptation.
-
-**Blocage vérifié (28/11/2026)** : `cargo add pdfcraft-engine --git …` puis `cargo check` **échoue**
-hors de leur workspace. Leur `Cargo.toml` racine contient un `[patch.crates-io]` qui remplace `krilla` et
-`hayro` (et ses sous-crates) par des forks dans `craft-libs` ; sans ce patch, `craft-pdf` ne compile pas
-(`ColorReplacement`, `Cancellation`, `DecodeLimits` absents de `hayro` 0.7.1 publié). Consommer ces
-crates exige donc de recopier ce bloc de patch, revs comprises, et de le maintenir à chaque montée.
+- `pdfcraft` / `wordcraft` / `gridcraft` (storytold) : moteurs Rust très proches du besoin (stages PDF,
+   docx→PDF), mais crates de workspace **non publiées** dont la compilation hors de leur dépôt échoue :
+  leur `Cargo.toml` racine patche `krilla` et `hayro` avec des forks internes, et `hayro` 0.7.1 publié
+  n'a pas `ColorReplacement`. Les consommer imposerait de recopier leurs patches et de suivre leurs
+  forks. Retiré du périmètre par décision.
+- `dxpdf` (DOCX seul, Skia C++ → casse la cible musl/scratch), `docxide-pdf` (DOCX seul, expérimental),
+   `pandoc` + Typst (`pandoc` est un binaire Haskell externe, donc un sous-processus de plus).
 
 ### Budget de taille : 200 Mo, et ce que ça décide
 
@@ -167,15 +133,14 @@ sous **200 Mo**. Mesures du 27-28/11/2026, sur cette machine :
 
 | Option | Poids | Verdict |
 |---|---|---|
-| Aujourd'hui (contrat HTTP + LibreOffice optionnel) | 11 Mo | ✅ |
-| + `office2pdf` lié (polices Typst embarquées) | 82 Mo (93 Mo au total) | ✅ tient, avec de la marge |
-| + `office2pdf` en binaire externe (archive musl publiée) | 33,7 Mo compressé | ✅ tient, mais réintroduit un sous-processus |
-| LibreOffice installé dans l'image | ~500 Mo | ❌ hors budget, reste externe et optionnel (`--libreoffice-bin`, sinon 404) |
-| `pdfcraft-engine` | non mesuré (bloqué, voir ci-dessus) | à chiffrer dans le spike |
+| Contrat HTTP seul, sans moteur Office | 11 Mo | référence |
+| + `office2pdf` lié (polices Typst embarquées) | ~93 Mo au total | ✅ **retenu** : Office in-process dans le budget |
+| + `office2pdf` en binaire externe (archive musl publiée) | 33,7 Mo compressé | écarté : sous-processus pour rien |
+| LibreOffice installé dans l'image | ~500 Mo | ❌ hors budget, reste externe et optionnel (`--libreoffice-bin`) |
 
-Conséquence : **PDF reste**, Word peut rester si on accepte ~82 Mo de binaire ; ce qui est exclu par le
-budget, c'est d'embarquer LibreOffice. Le plafond est vérifié automatiquement dans le workflow de
-release, pas seulement noté ici.
+Ce qui est exclu par le budget, c'est d'embarquer LibreOffice ; ce qui est possible, c'est d'embarquer
+Word/Excel/PowerPoint. Le plafond est vérifié automatiquement dans le workflow de release, pas seulement
+noté ici.
 
 Alternative écartée : lier LibreOfficeKit en C++ (ce que fait `lok` côté Gotenberg) — gain de latence réel,
 mais surface C++ et ABI fragile, pour une dépendance qu'on cherche justement à rendre optionnelle.

@@ -26,7 +26,8 @@ aujourd'hui, pas ce qu'il fera. Toute ligne « fait » est couverte par un test 
 | CLI + environnement : **l'environnement écrase le flag** | fait | `tests/shutdown.rs` |
 | Budget de requête `--api-timeout` → `503` | fait | `src/api/middleware.rs` |
 | Arrêt gracieux : SIGTERM/SIGINT, drain borné par `--api-shutdown-timeout` | fait | `tests/shutdown.rs` |
-| LibreOffice optionnel : détection, `404` si absent, sous-processus, profil jetable, timeout, kill | fait | `tests/engines.rs`, `src/engines/libreoffice.rs` |
+| Office in-process : `office2pdf` pour docx/xlsx/pptx, toujours embarqué | fait | `tests/engines.rs`, `src/engines/office.rs` |
+| LibreOffice optionnel : détection, sous-processus prioritaire, profil jetable, timeout, kill | fait | `tests/engines.rs`, `src/engines/libreoffice.rs` |
 | Champs LibreOffice documentés non implémentés → `501` nommant le champ | fait | `tests/engines.rs` |
 | File bornée par moteur, `429` + `Retry-After: 1` | fait | `src/api/queue.rs`, `tests/engines.rs` |
 | Expansion des `archives` : ratio 20, 10 000 entrées, taille totale, un niveau, chemins réduits | fait | `src/api/request.rs`, `tests/engines.rs` |
@@ -43,6 +44,7 @@ stages :
 | Parent Kanéo | Ce qui manque |
 |---|---|
 | #9 Moteur PDF `lopdf` | les 24 stages, la machine à états, `pipe`, les options LibreOffice `native*` et le stage `merge` |
+| #5 Office | ODF et formats hérités (`.odt`, `.doc`, `.xls`, `.ppt`) : nécessitent `soffice` fourni par l'exploitant |
 | #10 Renderer HTML/URL | Obscura (seul moteur, pas de Chromium), `convert/*`, `screenshot/*` |
 | #8 Qualité | tests de parité générés depuis l'OpenAPI, corpus golden, `cargo fuzz`, CI complète |
 
@@ -60,6 +62,7 @@ qu'aucune conversion n'a été tentée. Rien ne renvoie `200` pour un travail no
 | Limites corps / fichier | aucune par défaut | 50 MB / 25 MB, surchargeables |
 | Archive d'entrée (`archives`) | décompressée | acceptée comme substitut de `files`, décompression pas encore écrite → `501` |
 | Moteur de rendu | Chromium, `--chromium-*` | **Obscura seul**, aucun Chromium ; routes `/forms/chromium/*` conservées ; flags `--renderer-*` |
+| Office | LibreOffice pour tout | `soffice` s'il est fourni, sinon `office2pdf` embarqué pour docx/xlsx/pptx ; ODF/hérité sans `soffice` ⇒ `501` |
 | CSS non supporté | n/a (Chromium) | réécrit quand un équivalent existe, sinon écart assumé et documenté (`docs/06-rust-stack.md`) |
 
 ## Feuille de route

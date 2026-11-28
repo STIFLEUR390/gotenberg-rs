@@ -17,67 +17,6 @@ use crate::{
     error::Error,
 };
 
-/// Documented LibreOffice fields this engine does not implement yet. They are accepted by the
-/// route table, so refusing them is on us: `501` naming the field, never a silent ignore.
-///
-/// Generated from the vendored OpenAPI: every property of `/forms/libreoffice/convert` except
-/// `files`, `archives` and `downloadFrom`. The spec has no `merge` field — several documents
-/// simply answer a ZIP unless a `merge` stage joins them, and `stages` sits in this list.
-const UNSUPPORTED_FIELDS: &[&str] = &[
-    "stages",
-    "password",
-    "locale",
-    "paperSize",
-    "paperWidth",
-    "paperHeight",
-    "landscape",
-    "nativePages",
-    "singlePage",
-    "skipEmptyPages",
-    "updateIndexes",
-    "showTrackedChanges",
-    "exportFormFields",
-    "allowDuplicateFieldNames",
-    "nativeBookmarks",
-    "exportBookmarksToPdfDestination",
-    "exportPlaceholders",
-    "exportNotes",
-    "exportNotesInMargin",
-    "exportNotesPages",
-    "exportOnlyNotesPages",
-    "exportHiddenSlides",
-    "useTransitionEffects",
-    "convertOooTargetToPdfTarget",
-    "exportLinksRelativeFsys",
-    "addOriginalDocumentAsStream",
-    "nativeQuality",
-    "nativeLosslessImageCompression",
-    "nativeReduceImageResolution",
-    "nativeMaxImageResolution",
-    "nativeWatermarkText",
-    "nativeWatermarkColor",
-    "nativeWatermarkFontSize",
-    "nativeWatermarkRotation",
-    "nativeWatermarkFont",
-    "nativeTiledWatermarkText",
-    "nativePdfa",
-    "nativePdfua",
-    "nativeTaggedPdf",
-    "initialView",
-    "initialPage",
-    "magnification",
-    "zoom",
-    "pageLayout",
-    "openBookmarkLevels",
-    "resizeWindowToInitialPage",
-    "centerWindow",
-    "openInFullScreenMode",
-    "displayPDFDocumentTitle",
-    "hideViewerMenubar",
-    "hideViewerToolbar",
-    "hideViewerWindowControls",
-];
-
 #[derive(Debug)]
 pub struct LibreOffice {
     bin: PathBuf,
@@ -115,15 +54,7 @@ impl LibreOffice {
     }
 
     fn reject_unsupported(&self, job: &Job) -> Result<(), Error> {
-        for field in UNSUPPORTED_FIELDS {
-            if job.field(field).is_some() {
-                return Err(Error::Unimplemented(format!(
-                    "Invalid form data: form field '{field}' is part of the Gotenberg contract but \
-                     its LibreOffice option is not implemented yet: no conversion was attempted"
-                )));
-            }
-        }
-        Ok(())
+        super::reject_unsupported(job)
     }
 
     /// Converts one document; returns the produced PDF inside the request's temp directory.

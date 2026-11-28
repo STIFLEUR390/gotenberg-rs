@@ -52,7 +52,8 @@ src/api/output.rs   one file as is vs one ZIP, Content-Disposition
 src/api/system.rs   /, /health, /version, /debug
 src/api/queue.rs    bounded per-engine slots: full ⇒ 429 + Retry-After, never a silent wait
 src/engines/        engine seam: `Engines::convert` dispatches on the route, `501` otherwise
-src/engines/libreoffice.rs  soffice subprocess: throwaway profile, timeout, kill_on_drop
+src/engines/office.rs       built-in OOXML → PDF via office2pdf (docx/xlsx/pptx)
+src/engines/libreoffice.rs  soffice subprocess when configured: throwaway profile, timeout, kill_on_drop
 tests/engines.rs    LibreOffice via a fake `soffice` script, queue, archives, allow/deny lists
 tests/http.rs       contract tests through Router::oneshot (no server, no port)
 tests/shutdown.rs   spawns the real binary: env precedence, SIGTERM exit 0
@@ -127,8 +128,8 @@ docs/reference/     vendored Gotenberg 9 OpenAPI, source of truth for the surfac
   `413`/`422`, never an OOM.
 - **Image budget: 200 MB**, enforced in `.github/workflows/release.yml` (the image is the static binary
   plus a CA bundle). Adding a dependency that pushes the release binary past it is a refusal, not a
-  discussion: `office2pdf` fits (82 MB measured), LibreOffice does not (~500 MB) and stays an optional
-  external binary behind `--libreoffice-bin`, `404` without it.
+  discussion: `office2pdf` is wired in and puts the binary around 93 MB, LibreOffice does not (~500 MB)
+  and stays an optional external binary behind `--libreoffice-bin`.
 - A client disconnect cancels the work: kill the renderer subprocess, close the CDP context, delete the
   temp directory. No orphaned Obscura or `soffice`.
 
@@ -142,7 +143,8 @@ docs/reference/     vendored Gotenberg 9 OpenAPI, source of truth for the surfac
 - Planned, absent today: a parity test reading the YAML, a golden corpus in `tests/corpus/`, `cargo
   fuzz` targets. Do not write docs or README as if they existed.
 - LibreOffice is tested through a fake `soffice` shell script passed with `--libreoffice-bin`
-  (`tests/engines.rs`): never require the real binary, and never claim the image has it.
+  (`tests/engines.rs`): never require the real binary, and never claim the image has it. The built-in
+  `office2pdf` path is tested with a DOCX assembled in the test (no fixture, no network).
 - A behaviour change without a test is an incomplete change.
 
 ## Packaging

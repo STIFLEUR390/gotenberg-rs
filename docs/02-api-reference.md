@@ -74,6 +74,11 @@ Champs (liste exacte : celle de l'OpenAPI vendored) : `files`, `archives`, `down
 Il n'y a **pas** de champ `merge` : plusieurs documents donnent un ZIP, sauf si un stage `merge` les joint.
 Chaque document produit `<nom>.<ext>.pdf` (`report.docx` → `report.docx.pdf`).
 
+Moteur : `soffice` s'il est configuré (`--libreoffice-bin` ou `PATH`), sinon le moteur OOXML embarqué
+(`office2pdf`) pour `.docx`, `.xlsx`, `.pptx`. Un format ODF ou hérité (`.odt`, `.doc`, …) sans `soffice`
+répond **`501`** en nommant LibreOffice, jamais un faux succès. Les options LibreOffice non implémentées
+(`native*`, `landscape`, `password`, `stages`…) répondent `501` en nommant le champ.
+
 ### PDF — une route par stage + méta-routes
 
 | Méthode | Route |
@@ -218,3 +223,4 @@ Cette référence décrit le contrat Gotenberg 9, qui reste la cible. L'impléme
 | `downloadFrom` | `http`/`https` uniquement, adresses privées refusées par défaut (`--deny-private-ips=false` pour l'ancien comportement) |
 | Limites | corps 50 MB, fichier 25 MB par défaut (`--api-body-limit`, `--api-max-file-size`) |
 | Chromium | jamais lancé ni fourni ; les routes `/forms/chromium/*` gardent leur nom (contrat) et sont servies par Obscura, sans flag `--chromium-*` |
+| Office | `soffice` prioritaire s'il est fourni ; sinon `office2pdf` embarqué pour docx/xlsx/pptx ; ODF et formats hérités sans `soffice` ⇒ `501` nommant LibreOffice |
