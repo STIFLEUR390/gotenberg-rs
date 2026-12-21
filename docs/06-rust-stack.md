@@ -23,10 +23,11 @@ Conventions de route : `/forms/chromium/convert/{url,html,markdown}`, `/forms/li
 |---|---|---|
 | [`lopdf`](https://crates.io/crates/lopdf) | `0.47.0` | lecture/écriture PDF, pages, streams, merge, split, métadonnées, chiffrement (RC4/AES), extraction de texte. **Pur Rust**, pas de C. |
 | `flate2` (via lopdf) | — | compression des streams. |
-| [`image`](https://crates.io/crates/image) | `0.25.10` | décodage des PNG/JPEG pour `stamp-image`. |
+| [`image`](https://crates.io/crates/image) | `0.25.9` | décodage des PNG/JPEG pour `stamp-image`. |
 | [`printpdf`](https://crates.io/crates/printpdf) | `0.13.0` | *non retenu en v0.1* : excellent pour **créer** un PDF (polices, TTF, positioning), mais ne réécrit pas un PDF existant. Sera utilisé pour `stamp-text` avec polices CJK/TTF, là où le XObject + Base-14 de lopdf ne suffit pas. |
 | [`pdfium-render`](https://crates.io/crates/pdfium-render) | `0.9.6` | *non retenu* : rendu raster de très haute qualité, mais impose `libpdfium` (C++). Option de build `--features pdfium` pour `render` quand la fidélité d'impression prime. |
 | [`lopdf` extract] | — | `extract-text` en v0.1 ; `pdftotext` (poppler) en option pour la fidélité de mise en page. |
+| [`getrandom`](https://crates.io/crates/getrandom) | `0.3.4` | clé aléatoire AES-256 et identifiant `/ID` du trailer pour `encrypt` ; déjà transitif via `office2pdf`. |
 
 Décision structurante : **pas de binaire externe pour éditer un PDF**. Chaque opération est une fonction
 `fn(&mut Document) -> Result<...>`, testable avec un PDF généré en mémoire (voir `tests/`).
@@ -207,6 +208,8 @@ configuré. Rien de sensible n'est joint aux événements : contenu de fichiers,
 | `cargo clippy -- -D warnings` | CI. |
 | `cargo deny` | licences + CVE des dépendances. |
 | `cargo-audit` | vulnérabilités. |
+| `serde_yaml` (`0.9`, dev) | relit l'OpenAPI vendored dans `tests/parity.rs` (déjà transitif via `office2pdf`). |
+| `libfuzzer-sys` (`0.4`, fuzz) | harnais `cargo-fuzz` pour `pages::parse` et `lopdf::Document::load_mem`. |
 
 ## Ce qui n'a pas de crate satisfaisant
 

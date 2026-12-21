@@ -29,6 +29,8 @@ pub struct Output {
     pub filename: String,
     pub content_type: String,
     pub path: PathBuf,
+    /// Read routes answer JSON directly, without a `Content-Disposition`.
+    pub inline: bool,
 }
 
 impl Output {
@@ -41,6 +43,16 @@ impl Output {
             filename,
             path,
             content_type,
+            inline: false,
+        }
+    }
+
+    pub fn json(filename: impl Into<String>, path: PathBuf) -> Self {
+        Self {
+            filename: filename.into(),
+            content_type: "application/json".to_string(),
+            path,
+            inline: true,
         }
     }
 
@@ -132,9 +144,13 @@ pub async fn respond(
                 .into_iter()
                 .next()
                 .ok_or_else(|| Error::Internal("the engine produced no file".into()))?;
-            let name = response_name(requested, &output.filename);
             let length = output.size()?;
-            file_response(output.path, &name, &output.content_type, length, temp)
+            if output.inline {
+                file_response(output.path, None, &output.content_type, length, temp)
+            } else {
+                let name = response_name(requested, &output.filename);
+                file_response(output.path, Some(&name), &output.content_type, length, temp)
+            }
         }
         _ => {
             let path = temp.path().join("archive.zip");
@@ -150,14 +166,14 @@ pub async fn respond(
                 || "archive.zip".to_string(),
                 |name| format!("{}.zip", safe_name(name)),
             );
-            file_response(path, &name, "application/zip", length, temp)
+            file_response(path, Some(&name), "application/zip", length, temp)
         }
     }
 }
 
 fn file_response(
     path: PathBuf,
-    name: &str,
+    name: Option<&str>,
     content_type: &str,
     length: u64,
     temp: Arc<TempDir>,
@@ -173,11 +189,13 @@ fn file_response(
         HeaderValue::from_str(content_type)
             .map_err(|e| Error::Internal(format!("invalid content type '{content_type}': {e}")))?,
     );
-    headers.insert(
-        header::CONTENT_DISPOSITION,
-        HeaderValue::from_str(&disposition(name))
-            .map_err(|e| Error::Internal(format!("invalid file name '{name}': {e}")))?,
-    );
+    if let Some(name) = name {
+        headers.insert(
+            header::CONTENT_DISPOSITION,
+            HeaderValue::from_str(&disposition(name))
+                .map_err(|e| Error::Internal(format!("invalid file name '{name}': {e}")))?,
+        );
+    }
     headers.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
     Ok(response)
 }

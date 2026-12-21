@@ -219,7 +219,7 @@ Cette référence décrit le contrat Gotenberg 9, qui reste la cible. L'impléme
 |---|---|
 | Corps d'erreur | `application/problem+json` (RFC 9457) par défaut, avec le texte Gotenberg exact dans `detail` ; `Accept: text/plain` renvoie ce texte seul |
 | Moteur non écrit | `501 Not Implemented`, document typé nommant la route ; aucune conversion n'est tentée et rien ne renvoie `200` |
-| PDF partiel | `merge`, `split`, `select`, `delete`, `rotate`, `flatten-form`, `attach`, `set-bookmarks`, `extract-text`, `extract-attachments` fonctionnent ; les autres opérations PDF, `format=markdown` et les options non écrites répondent `501` nommant le champ/la route |
+| PDF partiel | `merge`, `split`, `select`, `delete`, `insert`, `rotate`, `flatten-form`, `attach`, `detach`, `set-bookmarks`, `extract-text`, `extract-attachments`, `metadata`, `set-metadata`, `optimize`, `encrypt`, `decrypt`, `stamp-text`, `stamp-image`, `stamp-pdf`, `pipe` (stages typés, ordre validé) fonctionnent ; les autres opérations PDF, `format=markdown`, `fileBookmarks`, `dedup`/`recompressImages`/`subsetFonts` et les options non écrites répondent `501` nommant le champ/la route |
 | Ordre des fichiers | ordre d'upload par défaut ; `Gotenberg-File-Order: alnum` pour l'ordre Gotenberg ; `Gotenberg-File-Order-Applied` dit lequel a servi |
 | `downloadFrom` | `http`/`https` uniquement, adresses privées refusées par défaut (`--deny-private-ips=false` pour l'ancien comportement) |
 | Limites | corps 50 MB, fichier 25 MB par défaut (`--api-body-limit`, `--api-max-file-size`) |

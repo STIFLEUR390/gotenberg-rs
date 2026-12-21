@@ -476,3 +476,317 @@ async fn extract_attachments_without_any_is_a_400() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(String::from_utf8_lossy(&body).contains("has no attachments"));
 }
+
+#[tokio::test]
+async fn insert_adds_source_pages_at_the_right_position() {
+    let target = pdf(&["a", "b", "c"]);
+    let source = pdf(&["x"]);
+    let (status, _, body) = send(request(
+        "/forms/pdf/insert",
+        &[
+            ("files", Some("doc.pdf"), &target),
+            ("files", Some("src.pdf"), &source),
+            ("source", None, b"src.pdf"),
+            ("at", None, b"1"),
+        ],
+    ))
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let doc = load(&body);
+    assert_eq!(doc.get_pages().len(), 4);
+    let text = doc.extract_text(&[1, 2, 3, 4]).unwrap();
+    let a = text.find('a').unwrap();
+    let x = text.find('x').unwrap();
+    let b = text.find('b').unwrap();
+    assert!(a < x && x < b, "{text}");
+}
+
+#[tokio::test]
+async fn attach_then_detach_removes_the_file() {
+    let src = pdf(&["invoice"]);
+    let (status, _, attached) = send(request(
+        "/forms/pdf/attach",
+        &[
+            ("files", Some("invoice.pdf"), &src),
+            ("files", Some("note.txt"), b"hello"),
+            ("file", None, b"note.txt"),
+            ("name", None, b"readme.txt"),
+        ],
+    ))
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&attached)
+    );
+    let (status, _, detached) = send(request(
+        "/forms/pdf/detach",
+        &[
+            ("files", Some("invoice.pdf"), &attached),
+            ("name", None, b"readme.txt"),
+        ],
+    ))
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&detached)
+    );
+    let (status, _, body) = send(request(
+        "/forms/pdf/extract-attachments",
+        &[("files", Some("invoice.pdf"), &detached)],
+    ))
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(String::from_utf8_lossy(&body).contains("has no attachments"));
+}
+
+#[tokio::test]
+async fn set_metadata_then_read_it_back() {
+    let src = pdf(&["one"]);
+    let (status, _, body) = send(request(
+        "/forms/pdf/set-metadata",
+        &[
+            ("files", Some("doc.pdf"), &src),
+            ("title", None, b"Invoice"),
+            ("author", None, b"Alice"),
+            ("creationDate", None, b"D:20260101120000Z"),
+        ],
+    ))
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let (status, headers, json) = send(request(
+        "/forms/pdf/metadata",
+        &[("files", Some("doc.pdf"), &body)],
+    ))
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&json));
+    assert_eq!(headers[header::CONTENT_TYPE], "application/json");
+    assert!(headers.get(header::CONTENT_DISPOSITION).is_none());
+    let value: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(value["doc.pdf"]["title"], "Invoice");
+    assert_eq!(value["doc.pdf"]["author"], "Alice");
+    assert_eq!(value["doc.pdf"]["creationDate"], "D:20260101120000Z");
+
+    let (status, _, body) = send(request(
+        "/forms/pdf/set-metadata",
+        &[
+            ("files", Some("doc.pdf"), &src),
+            ("creationDate", None, b"yesterday"),
+        ],
+    ))
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(String::from_utf8_lossy(&body).contains("creationDate"));
+}
+
+#[tokio::test]
+async fn optimize_rewrites_and_names_unsupported_options() {
+    let src = pdf(&["one", "two"]);
+    let (status, _, body) = send(request(
+        "/forms/pdf/optimize",
+        &[("files", Some("doc.pdf"), &src)],
+    ))
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(load(&body).get_pages().len(), 2);
+    let (status, _, body) = send(request(
+        "/forms/pdf/optimize",
+        &[("files", Some("doc.pdf"), &src), ("dedup", None, b"false")],
+    ))
+    .await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    assert!(String::from_utf8_lossy(&body).contains("dedup"));
+}
+
+#[tokio::test]
+async fn encrypt_then_decrypt_roundtrips() {
+    let src = pdf(&["secret"]);
+    for algorithm in ["aes256", "aes128", "rc4-128", "rc4-40"] {
+        let (status, _, encrypted) = send(request(
+            "/forms/pdf/encrypt",
+            &[
+                ("files", Some("doc.pdf"), &src),
+                ("userPassword", None, b"user"),
+                ("ownerPassword", None, b"owner"),
+                ("algorithm", None, algorithm.as_bytes()),
+            ],
+        ))
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "{algorithm}: {}",
+            String::from_utf8_lossy(&encrypted)
+        );
+        assert!(
+            Document::load_mem(&encrypted).is_err()
+                || Document::load_mem_with_options(
+                    &encrypted,
+                    lopdf::LoadOptions::with_password("user")
+                )
+                .is_ok()
+        );
+        let (status, _, decrypted) = send(request(
+            "/forms/pdf/decrypt",
+            &[
+                ("files", Some("doc.pdf"), &encrypted),
+                ("password", None, b"user"),
+            ],
+        ))
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "{algorithm}: {}",
+            String::from_utf8_lossy(&decrypted)
+        );
+        let clear = load(&decrypted);
+        assert!(clear.extract_text(&[1]).unwrap().contains("secret"));
+    }
+}
+
+fn png() -> Vec<u8> {
+    let image = image::RgbImage::from_pixel(2, 2, image::Rgb([255, 0, 0]));
+    let mut bytes = Vec::new();
+    image::DynamicImage::ImageRgb8(image)
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+    bytes
+}
+
+#[tokio::test]
+async fn stamps_draw_text_image_and_pdf() {
+    let src = pdf(&["page"]);
+    let (status, _, body) = send(request(
+        "/forms/pdf/stamp-text",
+        &[
+            ("files", Some("doc.pdf"), &src),
+            ("text", None, b"STAMP"),
+            ("fontSize", None, b"20"),
+            ("color", None, b"#ff0000"),
+            ("opacity", None, b"0.5"),
+            ("rotation", None, b"30"),
+        ],
+    ))
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let text = load(&body).extract_text(&[1]).unwrap();
+    assert!(text.contains("STAMP"), "{text}");
+
+    let picture = png();
+    let (status, _, body) = send(request(
+        "/forms/pdf/stamp-image",
+        &[
+            ("files", Some("doc.pdf"), &src),
+            ("files", Some("stamp.png"), &picture),
+            ("image", None, b"stamp.png"),
+            ("width", None, b"40"),
+            ("position", None, b"center"),
+        ],
+    ))
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let stamped = load(&body);
+    let page_id = *stamped.get_pages().get(&1).unwrap();
+    let content = stamped.get_page_content(page_id);
+    assert!(String::from_utf8_lossy(&content).contains("Do"));
+
+    let overlay = pdf(&["OVERLAY"]);
+    let (status, _, body) = send(request(
+        "/forms/pdf/stamp-pdf",
+        &[
+            ("files", Some("doc.pdf"), &src),
+            ("files", Some("overlay.pdf"), &overlay),
+            ("source", None, b"overlay.pdf"),
+            ("scale", None, b"0.5"),
+        ],
+    ))
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let stamped = load(&body);
+    let page_id = *stamped.get_pages().get(&1).unwrap();
+    let content = stamped.get_page_content(page_id);
+    assert!(String::from_utf8_lossy(&content).contains("Do"));
+}
+
+#[tokio::test]
+async fn pipe_runs_ordered_stages_and_rejects_invalid_ones() {
+    let a = pdf(&["a1"]);
+    let b = pdf(&["b1"]);
+    let (status, _, body) = send(request(
+        "/forms/pdf/pipe",
+        &[
+            ("files", Some("a.pdf"), &a),
+            ("files", Some("b.pdf"), &b),
+            (
+                "stages",
+                None,
+                br#"[{"op":"merge"},{"op":"rotate","angle":90},{"op":"set-metadata","title":"Merged"}]"#,
+            ),
+        ],
+    ))
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let doc = load(&body);
+    assert_eq!(doc.get_pages().len(), 2);
+    assert!(doc.extract_text(&[1, 2]).unwrap().contains("a1"));
+
+    let (status, _, body) = send(request(
+        "/forms/pdf/pipe",
+        &[
+            ("files", Some("a.pdf"), &a),
+            (
+                "stages",
+                None,
+                br#"[{"op":"rotate","angle":90},{"op":"decrypt"}]"#,
+            ),
+        ],
+    ))
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(String::from_utf8_lossy(&body).contains("first stage"));
+
+    let (status, _, body) = send(request(
+        "/forms/pdf/pipe",
+        &[
+            ("files", Some("a.pdf"), &a),
+            ("stages", None, br#"[{"op":"sign"}]"#),
+        ],
+    ))
+    .await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    assert!(String::from_utf8_lossy(&body).contains("sign"));
+
+    let (status, _, body) = send(request(
+        "/forms/pdf/pipe",
+        &[
+            ("files", Some("a.pdf"), &a),
+            ("stages", None, br#"[{"op":"extract-text"}]"#),
+        ],
+    ))
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert!(String::from_utf8_lossy(&body).contains("a1"));
+
+    let (status, headers, body) = send(request(
+        "/forms/pdf/pipe",
+        &[
+            ("files", Some("a.pdf"), &a),
+            (
+                "stages",
+                None,
+                br#"[{"op":"split","every":1},{"op":"rotate","angle":90}]"#,
+            ),
+        ],
+    ))
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(headers[header::CONTENT_TYPE], "application/pdf");
+    assert_eq!(load(&body).get_pages().len(), 1);
+}

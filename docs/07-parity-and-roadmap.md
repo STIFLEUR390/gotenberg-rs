@@ -30,8 +30,12 @@ aujourd'hui, pas ce qu'il fera. Toute ligne « fait » est couverte par un test 
 | LibreOffice optionnel : détection, sous-processus prioritaire, profil jetable, timeout, kill | fait | `tests/engines.rs`, `src/engines/libreoffice.rs` |
 | Champs LibreOffice documentés non implémentés → `501` nommant le champ | fait | `tests/engines.rs` |
 | PDF : grammaire `pages` (`all`, plages, `odd`/`even`/`last`, `!`, liste JSON), erreurs `nativePagesSyntaxError` / `exceedsPageCount` | fait | `src/engines/pdf/pages.rs` |
-| PDF structurel : `merge`, `split`, `select`, `delete`, `rotate`, `flatten-form` | fait | `src/engines/pdf.rs`, `tests/pdf.rs` |
-| PDF fichiers : `attach` (nom, MIME, `AFRelationship`), `set-bookmarks`, `extract-text`, `extract-attachments` | fait | `src/engines/pdf.rs`, `tests/pdf.rs` |
+| PDF structurel : `merge`, `split`, `select`, `delete`, `insert`, `rotate`, `flatten-form` | fait | `src/engines/pdf.rs`, `src/engines/pdf/ops.rs`, `tests/pdf.rs` |
+| PDF fichiers : `attach` (nom, MIME, `AFRelationship`), `detach`, `set-bookmarks`, `extract-text`, `extract-attachments`, `metadata` (lecture JSON) | fait | `src/engines/pdf.rs`, `src/engines/pdf/ops.rs`, `tests/pdf.rs` |
+| PDF flux : `optimize`, `compress`, `uncompress`, `encrypt`/`decrypt` (aes256/aes128/rc4-128/rc4-40) | fait | `src/engines/pdf/ops.rs`, `src/engines/pdf/pipe.rs`, `tests/pdf.rs` |
+| PDF décoratif : `stamp-text`, `stamp-image`, `stamp-pdf`, `watermark` (stage), `set-metadata` | fait | `src/engines/pdf/stamps.rs`, `src/engines/pdf/ops.rs`, `tests/pdf.rs` |
+| PDF `pipe` : stages typés, validation d'ordre avant exécution, `501` pour `remediate`/`sign`/`pdfa` | fait | `src/engines/pdf/pipe.rs`, `tests/pdf.rs` |
+| Parité OpenAPI générée, corpus golden (PDF/DOCX/HTML), fuzz `pages`/`lopdf`, `cargo deny`, CI (fmt, clippy, tests, musl x86_64/aarch64, fuzz build) | fait | `tests/parity.rs`, `tests/corpus/`, `fuzz/`, `deny.toml`, `.github/workflows/ci.yml` |
 | File bornée par moteur, `429` + `Retry-After: 1` | fait | `src/api/queue.rs`, `tests/engines.rs` |
 | Expansion des `archives` : ratio 20, 10 000 entrées, taille totale, un niveau, chemins réduits | fait | `src/api/request.rs`, `tests/engines.rs` |
 | Allow-list / deny-list des hôtes sortants | fait | `src/config.rs`, `tests/engines.rs` |
@@ -46,10 +50,9 @@ documentées mais non implémentées (par exemple `fileBookmarks`, `format=markd
 
 | Parent Kanéo | Ce qui manque |
 |---|---|
-| #9 Moteur PDF `lopdf` | les opérations PDF restantes (`pipe`, stamps, métadonnées, sécurité, formulaires…), la machine à états, `fileBookmarks` et les options LibreOffice `native*` ; les sous-tâches #20 à #22 sont faites |
+| #9 Moteur PDF `lopdf` | les opérations PDF hors périmètre initial (`compose`, `redact`, `set-form`, `form`, `convert-colors`, `flatten-transparency`, `autotag`, `render`, `validate`, `remediate`, `sign`, `timestamp`), les options `fileBookmarks`, `format=markdown`, `dedup`, `recompressImages`, `subsetFonts`, et les options LibreOffice `native*` |
 | #5 Office | ODF et formats hérités (`.odt`, `.doc`, `.xls`, `.ppt`) : nécessitent `soffice` fourni par l'exploitant |
 | #10 Renderer HTML/URL | Obscura (seul moteur, pas de Chromium), `convert/*`, `screenshot/*` |
-| #8 Qualité | tests de parité générés depuis l'OpenAPI, corpus golden, `cargo fuzz`, CI complète |
 
 Le `501` est un document `problem+json` typé (`.../problems/unimplemented`) qui nomme la route et dit
 qu'aucune conversion n'a été tentée. Rien ne renvoie `200` pour un travail non fait.
@@ -60,7 +63,10 @@ qu'aucune conversion n'a été tentée. Rien ne renvoie `200` pour un travail no
 |---|---|---|
 | Corps d'erreur | `text/plain` | `application/problem+json` par défaut, `text/plain` si `Accept: text/plain` |
 | Moteur absent | `404` (variante d'image) | `501` explicite tant que le moteur n'est pas écrit |
-| PDF partiel | toutes les opérations | `lopdf` couvre pages, attachments, bookmarks et extraction de texte ; le reste répond `501`, les signatures sont refusées sans `dropSignatures` |
+| PDF partiel | toutes les opérations | `lopdf` couvre pages, attachments, bookmarks, texte, `pipe`, métadonnées, sécurité, stamps et flux ; le reste répond `501`, les signatures sont refusées sans `dropSignatures` |
+| `optimize` | dédup/compression images/sous-ensembles de polices | GC des objets orphelins + compression des flux + object streams ; `dedup`, `recompressImages` et `subsetFonts` explicites répondent `501` |
+| `extract-text` | `format=markdown` et options invisibles/artéfacts/annotations | `format=text` (pages jointes par form-feed) ; les autres options répondent `501` |
+| `pipe` | `remediate`, `sign`, `timestamp`, `pdfa` | validation et exécution des stages supportés ; ces stages répondent `501` typé, jamais un faux succès |
 | Ordre des fichiers | alphanumérique toujours | ordre d'upload, `alnum` sur demande, valeur appliquée renvoyée |
 | `--deny-private-ips` | `false` | `true` |
 | Limites corps / fichier | aucune par défaut | 50 MB / 25 MB, surchargeables |

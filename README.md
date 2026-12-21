@@ -28,7 +28,8 @@ One static binary. No Docker required. No Go toolchain. No `chromedp` pin.
 | Lifecycle | `--api-root-path`, environment overrides flags, SIGTERM/SIGINT drain bounded by `--api-shutdown-timeout` |
 | Telemetry | Sentry (Rustrak) when `SENTRY_DSN` is set: one event per reportable `5xx`, `WARN`/`ERROR` logs, panics — never `4xx`, `501`, bodies or headers |
 | Office | `/forms/libreoffice/convert` uses `soffice` when it is found (`--libreoffice-bin` or `PATH`); otherwise the built-in `office2pdf` engine converts `.docx`/`.xlsx`/`.pptx` in-process. ODF and legacy formats without `soffice` answer `501`, naming LibreOffice |
-| PDF (partial) | `merge`, `split`, `select`, `delete`, `rotate`, `flatten-form`, `attach`, `set-bookmarks`, `extract-text`, `extract-attachments` with `lopdf`; page grammar (`all`, ranges, `odd`/`even`/`last`, `!`, JSON list) |
+| PDF (partial) | `merge`, `split`, `select`, `delete`, `insert`, `rotate`, `flatten-form`, `attach`, `detach`, `set-bookmarks`, `extract-text`, `extract-attachments`, `metadata`, `set-metadata`, `optimize`, `encrypt`, `decrypt`, `stamp-text`, `stamp-image`, `stamp-pdf`, `pipe` (typed stages, order validation) with `lopdf`; page grammar (`all`, ranges, `odd`/`even`/`last`, `!`, JSON list) |
+| Quality | OpenAPI parity tests, golden corpus (PDF/DOCX/HTML), fuzz targets (`fuzz/`), `cargo deny`, GitHub Actions CI (fmt, clippy, tests, musl x86_64/aarch64, fuzz build) |
 | Queues | per-engine slots (`--libreoffice-max-queue-size`), `429` + `Retry-After: 1` when full, never a silent wait |
 | Archives | `archives` ZIPs are expanded under limits: 10 000 entries, ×20 expansion ratio, total ≤ body limit, one level, base names only |
 
@@ -40,7 +41,7 @@ HTTP/1.1 501 Not Implemented
 Content-Type: application/problem+json
 
 {"type":"https://gotenberg.rs/problems/unimplemented","title":"Not implemented","status":501,
- "detail":"/forms/pdf/optimize is part of the Gotenberg 9 contract, but its engine is not implemented ..."}
+ "detail":"/forms/pdf/render is part of the Gotenberg 9 contract, but its engine is not implemented ..."}
 ```
 
 Nothing returns `200` for work it did not do.
@@ -123,7 +124,7 @@ execution path, one process, per-request budgets, real cancellation, and a rende
 
 | | Gotenberg 9 | gotenberg-rs |
 |---|---|---|
-| PDF engine | `litho` (Go) | `lopdf` (Rust), partial: pages, attachments, bookmarks, text — *remaining operations not written yet* |
+| PDF engine | `litho` (Go) | `lopdf` (Rust), partial: pages, attachments, bookmarks, text, pipe, metadata, security, stamps, flow — *remaining operations not written yet* |
 | HTML engine | Chromium only, ~300 MB | **Obscura only** (~70 MB): no Chromium binary, flag or fallback, ever — *not written yet* |
 | Office engine | LibreOffice + LibreOfficeKit, always on | `soffice` subprocess, optional, `404` when absent — *not written yet* |
 | Binary | Go + external engines | one static musl binary |

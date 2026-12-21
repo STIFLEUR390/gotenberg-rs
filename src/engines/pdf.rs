@@ -7,6 +7,10 @@
 
 pub mod pages;
 
+mod ops;
+mod pipe;
+mod stamps;
+
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
@@ -48,7 +52,7 @@ struct OwnedRequest {
 }
 
 pub async fn convert(job: &Job, config: &Config) -> Result<Vec<Output>, Error> {
-    if !is_supported(job.route.path) {
+    if !is_supported(job.route.path) && !ops::handles(job.route.path) {
         return Err(Error::Unimplemented(format!(
             "{} is part of the Gotenberg 9 contract, but its engine is not implemented in \
              gotenberg-rs {}: no conversion was attempted",
@@ -97,6 +101,9 @@ fn is_supported(route: &str) -> bool {
 }
 
 fn run(req: OwnedRequest) -> Result<Vec<Output>, Error> {
+    if ops::handles(req.route) {
+        return ops::run(req);
+    }
     match req.route {
         "/forms/pdf/merge" => merge(&req),
         "/forms/pdf/split" => split(&req),
@@ -928,8 +935,8 @@ fn add_to_name_tree_node(
     Ok(())
 }
 
-#[derive(Debug, Deserialize)]
-struct BookmarkInput {
+#[derive(Debug, Clone, Deserialize)]
+pub(super) struct BookmarkInput {
     title: String,
     #[serde(rename = "pageNumber")]
     page_number: u32,

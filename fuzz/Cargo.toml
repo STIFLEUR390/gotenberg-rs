@@ -1,0 +1,35 @@
+[package]
+name = "gotenberg-rs-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+lopdf = "0.47.0"
+
+[dependencies.gotenberg-rs]
+path = ".."
+
+[[bin]]
+name = "pages_parse"
+path = "fuzz_targets/pages_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pdf_parse"
+path = "fuzz_targets/pdf_parse.rs"
+test = false
+doc = false
+bench = false
+
+[profile.release]
+debug = true
+
+[workspace]
+members = ["."]

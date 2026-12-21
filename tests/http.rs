@@ -258,7 +258,7 @@ async fn a_body_over_the_limit_is_413() {
 async fn a_valid_request_reaches_the_unbuilt_engine_and_says_so() {
     let (status, headers, body) = send(
         app(&[]),
-        post("/forms/pdf/optimize", &[file("files", "a.pdf", "%PDF-1.7")]),
+        post("/forms/pdf/autotag", &[file("files", "a.pdf", "%PDF-1.7")]),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
@@ -461,7 +461,7 @@ async fn duplicate_upload_names_are_suffixed_not_overwritten() {
     let (status, _, body) = send(
         app(&[]),
         post(
-            "/forms/pdf/optimize",
+            "/forms/pdf/autotag",
             &[
                 file("files", "a.pdf", "%PDF"),
                 file("files", "a.pdf", "%PDF"),

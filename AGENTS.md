@@ -10,10 +10,10 @@ Drop-in means routes, form field names, headers and error text keep working for 
 
 Status (v0.1.0): the HTTP surface and its socle work — multipart contract, error model, auth,
 `downloadFrom`, output naming, CLI/env, graceful shutdown. Office converts in-process (`office2pdf`)
-or through optional `soffice`; the `lopdf` PDF engine covers a first set of routes (pages,
-attachments, bookmarks, text extraction). The renderer and remaining PDF routes/options answer `501`
-with a typed problem document. `docs/07-parity-and-roadmap.md` is the per-line inventory, each line
-naming the test that proves it.
+or through optional `soffice`; the `lopdf` PDF engine covers pages, structural stages, attachments,
+bookmarks, text, `pipe`, metadata, encryption, stamps and flow stages. The renderer and remaining PDF
+routes/options answer `501` with a typed problem document. `docs/07-parity-and-roadmap.md` is the
+per-line inventory, each line naming the test that proves it.
 
 ## Honesty rule (hard)
 
@@ -29,15 +29,17 @@ cargo clippy --all-targets -- -D warnings         # must stay clean
 cargo test                                        # unit + HTTP contract + one process test
 cargo test api::request                           # one test module
 cargo test --test http a_body_over_the_limit      # one integration test
+cargo deny check                                  # deny.toml: advisories, bans, licenses, sources
+cargo fuzz run pages_parse fuzz/corpus/pages_parse
 cargo build --release --target x86_64-unknown-linux-musl
 ```
 
 The musl build needs a C toolchain for musl: `sudo apt install musl-tools` (`aws-lc-sys` and `ring`
 compile C). Without it the link fails with `failed to find tool "x86_64-linux-musl-gcc"`.
 
-There is **no** `cargo deny`, `cargo fuzz`, nextest, `deny.toml`, or CI on pull requests yet; the only
-workflow is `.github/workflows/release.yml`, triggered by a `v*` tag. That work belongs to Kanéo
-parent #8 — do not claim it exists.
+CI on `main` and pull requests lives in `.github/workflows/ci.yml`: fmt, clippy `-D warnings`, tests,
+`cargo deny`, fuzz targets compilation, and musl release builds for `x86_64` and `aarch64`.
+`.github/workflows/release.yml` remains the tag-triggered release. There is still no nextest.
 
 ## Layout
 
@@ -58,10 +60,17 @@ src/engines/office.rs       built-in OOXML → PDF via office2pdf (docx/xlsx/ppt
 src/engines/libreoffice.rs  soffice subprocess when configured: throwaway profile, timeout, kill_on_drop
 src/engines/pdf.rs          lopdf engine: implemented PDF routes, page assembly, attachments, text
 src/engines/pdf/pages.rs    Gotenberg-compatible page selection grammar + typed errors
+src/engines/pdf/ops.rs      insert, metadata, optimize, encrypt/decrypt, detach
+src/engines/pdf/stamps.rs   stamp-text/image/pdf placement and drawing
+src/engines/pdf/pipe.rs     typed stages, order validation and stage executor
 tests/engines.rs    LibreOffice via a fake `soffice` script, queue, archives, allow/deny lists
 tests/pdf.rs        PDF engine routes through Router::oneshot (synthetic PDFs, no fixture)
+tests/parity.rs     OpenAPI parity, status codes/headers, golden corpus
+tests/corpus/       golden fixtures (sample.pdf, sample.docx, sample.html, expected.json)
 tests/http.rs       contract tests through Router::oneshot (no server, no port)
 tests/shutdown.rs   spawns the real binary: env precedence, SIGTERM exit 0
+fuzz/               cargo-fuzz targets: pages_parse, pdf_parse
+deny.toml           cargo-deny policy
 deploy/             Dockerfile (scratch) + compose.yaml
 docs/               01-04 Gotenberg study, 02 contract, 05/06 design, 07 what runs (French)
 docs/reference/     vendored Gotenberg 9 OpenAPI, source of truth for the surface
@@ -133,8 +142,8 @@ docs/reference/     vendored Gotenberg 9 OpenAPI, source of truth for the surfac
 - Budgets are checked while reading, before any work: body size, size per file, text field size, and
   later ZIP ratio, page count, image pixels, LibreOffice wall time. Missing budget ⇒ typed
   `413`/`422`, never an OOM.
-- **Image budget: 200 MB**, enforced in `.github/workflows/release.yml` (the image is the static binary
-  plus a CA bundle). Adding a dependency that pushes the release binary past it is a refusal, not a
+- **Image budget: 200 MB**, enforced in both workflows (the image is the static binary plus a CA
+  bundle). Adding a dependency that pushes the release binary past it is a refusal, not a
   discussion: `office2pdf` is wired in and puts the binary around 93 MB, LibreOffice does not (~500 MB)
   and stays an optional external binary behind `--libreoffice-bin`.
 - A client disconnect cancels the work: kill the renderer subprocess, close the CDP context, delete the
@@ -147,8 +156,11 @@ docs/reference/     vendored Gotenberg 9 OpenAPI, source of truth for the surfac
   `downloadFrom` tests that start a local listener on `127.0.0.1:0`.
 - `tests/shutdown.rs` is the only test that touches the OS: free-port helper, `kill -TERM`, reads
   `CARGO_BIN_EXE_gotenberg-rs`. Keep it fast; it waits on process exit, not on a fixed sleep.
-- Planned, absent today: a parity test reading the YAML, a golden corpus in `tests/corpus/`, `cargo
-  fuzz` targets. Do not write docs or README as if they existed.
+- `tests/parity.rs` reads the vendored OpenAPI and generates the field/required/unknown-field checks,
+  maps every error status code, checks contract headers and runs the golden corpus in `tests/corpus/`
+  (PDF, DOCX, HTML: status, headers, page count).
+- `fuzz/` holds the `cargo-fuzz` targets (`pages_parse`, `pdf_parse`); `deny.toml` is the cargo-deny
+  policy (known transitive ignores carry a reason and expiry).
 - LibreOffice is tested through a fake `soffice` shell script passed with `--libreoffice-bin`
   (`tests/engines.rs`): never require the real binary, and never claim the image has it. The built-in
   `office2pdf` path is tested with a DOCX assembled in the test (no fixture, no network).

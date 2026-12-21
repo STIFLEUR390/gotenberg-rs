@@ -1,0 +1,26 @@
+{
+  "sample.pdf": {
+    "route": "/forms/pdf/rotate",
+    "fields": {"angle": "90", "pages": "1"},
+    "status": 200,
+    "content_type": "application/pdf",
+    "filename": "sample.pdf",
+    "pages": 1
+  },
+  "sample.docx": {
+    "route": "/forms/libreoffice/convert",
+    "fields": {},
+    "status": 200,
+    "content_type": "application/pdf",
+    "filename": "sample.docx.pdf",
+    "pages": 1
+  },
+  "sample.html": {
+    "route": "/forms/chromium/convert/html",
+    "fields": {},
+    "status": 501,
+    "content_type": "application/problem+json",
+    "filename": null,
+    "pages": null
+  }
+}

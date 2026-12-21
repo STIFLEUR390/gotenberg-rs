@@ -365,7 +365,7 @@ pub static ROUTES: &[RouteSpec] = &[
     RouteSpec {
         path: "/forms/pdf/stamp-image",
         fields: &[
-            "files", "archives", "downloadFrom", "image", "pages", "x", "position", "width",
+            "files", "archives", "downloadFrom", "image", "pages", "x", "y", "position", "width",
             "height", "opacity", "rotation"
         ],
         required: &["files", "image"],
@@ -373,7 +373,7 @@ pub static ROUTES: &[RouteSpec] = &[
     RouteSpec {
         path: "/forms/pdf/stamp-pdf",
         fields: &[
-            "files", "archives", "downloadFrom", "source", "sourcePage", "pages", "x",
+            "files", "archives", "downloadFrom", "source", "sourcePage", "pages", "x", "y",
             "position", "scale", "opacity", "rotation"
         ],
         required: &["files", "source"],
@@ -381,7 +381,7 @@ pub static ROUTES: &[RouteSpec] = &[
     RouteSpec {
         path: "/forms/pdf/stamp-text",
         fields: &[
-            "files", "archives", "downloadFrom", "text", "pages", "x", "position", "fontSize",
+            "files", "archives", "downloadFrom", "text", "pages", "x", "y", "position", "fontSize",
             "font", "color", "opacity", "rotation"
         ],
         required: &["files", "text"],
