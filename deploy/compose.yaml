@@ -3,9 +3,10 @@
 #   docker compose -f deploy/compose.yaml up --build
 #   curl -s localhost:3000/health
 #
-# Today every conversion route answers 501: no engine is built in yet (see
-# docs/07-parity-and-roadmap.md). The system routes, the form contract, the error model,
-# authentication, downloadFrom and the output rules are live.
+# The scratch image embeds the HTTP socle, `lopdf` PDF stages and `office2pdf`
+# (DOCX/XLSX/PPTX). External engines stay optional: mount a static Obscura binary and set
+# RENDERER_BIN to enable `/forms/chromium/*` (otherwise 404), and pass `--libreoffice-bin`
+# for ODF/legacy formats. See docs/07-parity-and-roadmap.md for the exact inventory.
 
 services:
   gotenberg-rs:
@@ -27,10 +28,15 @@ services:
       # The DSN is a secret, pass it from the host environment, never commit it.
       SENTRY_DSN: ${SENTRY_DSN:-}
       SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
+      # Renderer: Obscura only, external static binary (never Chromium).
+      # Mount it read-only and point RENDERER_BIN at it; without it /forms/chromium/* is 404.
+      # RENDERER_BIN: "/usr/local/bin/obscura"
       # Set both to protect every route but /health, /version and /.
       # API_ENABLE_BASIC_AUTH: "true"
       # API_BASIC_AUTH_USERNAME: "gotenberg"
       # API_BASIC_AUTH_PASSWORD: "change-me"
+    # volumes:
+    #   - ./obscura:/usr/local/bin/obscura:ro
     read_only: true
     tmpfs:
       # One temp directory per request; removed when the response body is dropped.

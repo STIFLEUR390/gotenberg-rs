@@ -9,52 +9,90 @@ permissions:
   packages: write
 
 jobs:
-  binary:
+  check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-
-      - name: Toolchain
-        run: |
-          rustup target add x86_64-unknown-linux-musl
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends musl-tools
-
-      # Same commands as AGENTS.md: nothing untested is published.
-      - run: cargo fmt --all --check
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --all -- --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
-      - run: cargo build --release --target x86_64-unknown-linux-musl
 
+  binary:
+    needs: check
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            apt: musl-tools
+            cc: musl-gcc
+            linker: musl-gcc
+          - target: aarch64-unknown-linux-musl
+            apt: gcc-aarch64-linux-gnu
+            cc: aarch64-linux-gnu-gcc
+            linker: aarch64-linux-gnu-gcc
+    env:
+      CC_x86_64_unknown_linux_musl: ${{ matrix.cc }}
+      CC_aarch64_unknown_linux_musl: ${{ matrix.cc }}
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: ${{ matrix.linker }}
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: ${{ matrix.linker }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ${{ matrix.apt }}
+      - run: cargo build --release --target ${{ matrix.target }}
       # Hard budget: the image is the binary plus a CA bundle, so the binary is the metric.
       - name: Enforce the 200 MB budget
         run: |
-          binary=target/x86_64-unknown-linux-musl/release/gotenberg-rs
+          binary="target/${{ matrix.target }}/release/gotenberg-rs"
           size=$(stat -c%s "$binary")
-          echo "release binary: $size bytes ($((size / 1024 / 1024)) MiB)"
+          echo "release binary (${{ matrix.target }}): $size bytes ($((size / 1024 / 1024)) MiB)"
           if [ "$size" -gt 200000000 ]; then
             echo "::error::release binary is $size bytes, above the 200 MB budget"
             exit 1
           fi
-
       - name: Package
         run: |
-          cd target/x86_64-unknown-linux-musl/release
-          tar czf "gotenberg-rs-${GITHUB_REF_NAME}-x86_64-unknown-linux-musl.tar.gz" gotenberg-rs
-          sha256sum gotenberg-rs-*.tar.gz > SHA256SUMS
+          mkdir -p dist
+          cd "target/${{ matrix.target }}/release"
+          tar czf "$GITHUB_WORKSPACE/dist/gotenberg-rs-${GITHUB_REF_NAME}-${{ matrix.target }}.tar.gz" gotenberg-rs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gotenberg-rs-${{ matrix.target }}
+          path: dist/gotenberg-rs-*.tar.gz
 
+  release:
+    needs: binary
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum gotenberg-rs-*.tar.gz > SHA256SUMS
       - name: Release
-        if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd target/x86_64-unknown-linux-musl/release
+          cd dist
           gh release create "$GITHUB_REF_NAME" --generate-notes \
             gotenberg-rs-*.tar.gz SHA256SUMS || \
           gh release upload "$GITHUB_REF_NAME" gotenberg-rs-*.tar.gz SHA256SUMS --clobber
 
   image:
-    needs: binary
+    needs: [check, binary]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

@@ -34,8 +34,8 @@ le rendu, LibreOffice pour les documents bureautiques — détectés au démarra
 - Le même binaire tourne en conteneur `scratch`/`distroless`, en VM, ou sur un poste de dev.
 
 ```
-gotenberg-rs serve --api-port 3000
-gotenberg-rs check      # vérifie obscura / soffice / polices
+gotenberg-rs --api-port 3000          # ou l'alias `gotenberg-rs serve --api-port 3000`
+gotenberg-rs --version                # version + commit + date de build
 ```
 
 ## 2. Un seul chemin, typé

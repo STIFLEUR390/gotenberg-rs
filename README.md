@@ -26,7 +26,7 @@ One static binary. No Docker required. No Go toolchain. No `chromedp` pin.
 | `downloadFrom` | single URL or JSON list, per-entry headers, redirects checked hop by hop, private addresses refused by default |
 | Headers | `Gotenberg-Trace` echoed or invented, `Gotenberg-Version`, `Gotenberg-Queue-Time`, `Gotenberg-File-Order-Applied` |
 | Auth | HTTP Basic and a static bearer token; `/`, `/health`, `/version` stay public |
-| Lifecycle | `--api-root-path`, environment overrides flags, SIGTERM/SIGINT drain bounded by `--api-shutdown-timeout` |
+| Lifecycle | `--api-root-path`, environment overrides flags, SIGTERM/SIGINT drains in-flight requests bounded by `--api-shutdown-timeout`; a second signal exits at once |
 | Telemetry | Sentry (Rustrak) when `SENTRY_DSN` is set: one event per reportable `5xx`, `WARN`/`ERROR` logs, panics — never `4xx`, `501`, bodies or headers |
 | Office | `/forms/libreoffice/convert` uses `soffice` when it is found (`--libreoffice-bin` or `PATH`); otherwise the built-in `office2pdf` engine converts `.docx`/`.xlsx`/`.pptx` in-process. ODF and legacy formats without `soffice` answer `501`, naming LibreOffice |
 | Renderer | `/forms/chromium/{convert,screenshot}/{html,markdown,url}` uses **Obscura only** (`--renderer obscura`, the default; `--renderer none` or a missing binary ⇒ `404`). One `BrowserContext` and one CDP connection per request, disposed on completion/cancel; PDF is raster (no text layer); Markdown templates are restricted to text/comments/`{{ toHTML "file" }}` and sanitized; CSS compatibility pass runs on uploaded HTML/Markdown. Options without an Obscura equivalent answer `501` naming the field. |
@@ -53,11 +53,14 @@ Nothing returns `200` for work it did not do.
 
 ```bash
 cargo build --release
-./target/release/gotenberg-rs --api-port 3000
+./target/release/gotenberg-rs --api-port 3000   # `serve` is accepted as an alias
+./target/release/gotenberg-rs --version         # version, commit and build date
 
 curl -s localhost:3000/health
 curl -s -X POST localhost:3000/forms/pdf/merge -F files=@a.pdf -F files=@b.pdf
 ```
+
+To enable the HTML/URL renderer, pass `--renderer-bin /path/to/obscura` (or set `RENDERER_BIN`).
 
 Static build (the documented deployment target):
 
@@ -69,10 +72,13 @@ cargo build --release --target x86_64-unknown-linux-musl
 
 **Size budget: 200 MB.** The release binary must stay under 200 MB, enforced by
 `.github/workflows/release.yml`; the Docker image is that binary plus a CA bundle and `/tmp`, so the
-two move together. Today: **~93 MB**, most of it the bundled Typst fonts that make in-process Office
-conversion work. LibreOffice is **not** shipped in the image (a full install is around 500 MB): the
+two move together. The build measured **~93 MB** before the small renderer dependencies, mostly the
+bundled Typst fonts that make in-process Office conversion work; CI enforces the 200 MB budget on the
+real release binary. LibreOffice is **not** shipped in the image (a full install is around 500 MB): the
 [vendored OpenAPI](docs/reference/openapi-gotenberg-9.yaml) route still accepts `--libreoffice-bin` for
-ODF and legacy formats, which is also how a Gotenberg image variant without LibreOffice behaves.
+ODF and legacy formats, which is also how a Gotenberg image variant without LibreOffice behaves. The
+same applies to Obscura: the scratch image contains no renderer binary; mount a static one and set
+`RENDERER_BIN` to enable `/forms/chromium/*`.
 
 Container, on an empty `scratch` image (CA bundle and a writable `/tmp` only):
 
@@ -93,7 +99,7 @@ Every flag has an environment twin and **the environment wins over the flag**, a
 | `--api-body-limit` | `API_BODY_LIMIT` | `50MB` | largest request body → `413` |
 | `--api-max-file-size` | `API_MAX_FILE_SIZE` | `25MB` | largest single file → `413` |
 | `--api-correlation-id-header` | `API_CORRELATION_ID_HEADER` | `Gotenberg-Trace` | correlation header name |
-| `--api-shutdown-timeout` | `API_SHUTDOWN_TIMEOUT` | `10s` | drain budget after SIGTERM |
+| `--api-shutdown-timeout` | `API_SHUTDOWN_TIMEOUT` | `10s` | drain budget after SIGTERM; second signal exits immediately |
 | `--api-enable-debug-route` | `API_ENABLE_DEBUG_ROUTE` | `false` | serve `GET /debug` |
 | `--api-enable-basic-auth` | `API_ENABLE_BASIC_AUTH` | `false` | require Basic credentials |
 | `--api-basic-auth-username` | `API_BASIC_AUTH_USERNAME` | — | Basic username |
@@ -174,11 +180,11 @@ cargo test                     # unit, HTTP contract, process-level shutdown
 ```
 
 Tests build the router in memory (`tower::oneshot`) and spawn the real binary for the lifecycle checks.
-Validation, fake-renderer (queue, restart, cancellation), PDF, Office and HTTP tests need no engine.
-The real Obscura render tests (`tests/renderer.rs`, golden `sample.html` in `tests/parity.rs`) run when
-`OBSCURA_BIN` points to a binary or `obscura` is on `PATH`; otherwise they check the documented `404`
-when the renderer is absent. On memory-constrained builders use `CARGO_PROFILE_DEV_DEBUG=0` to keep the
-linker under the cgroup limit.
+Validation, fake-renderer (queue, restart, cancellation), PDF, Office, HTTP and process shutdown tests
+need no engine. The real Obscura render tests (`tests/renderer.rs`, golden `sample.html` and
+`sample-styled.html` in `tests/parity.rs`) run when `OBSCURA_BIN` points to a binary or `obscura` is on
+`PATH`; otherwise they check the documented `404` when the renderer is absent. On memory-constrained
+builders use `CARGO_PROFILE_DEV_DEBUG=0` to keep the linker under the cgroup limit.
 
 ## License
 

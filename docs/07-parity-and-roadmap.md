@@ -23,9 +23,9 @@ aujourd'hui, pas ce qu'il fera. Toute ligne « fait » est couverte par un test 
 | Un nom de fichier en double est suffixé, jamais écrasé | fait | `tests/http.rs` |
 | Authentification Basic et jeton Bearer statique, `/health`, `/version`, `/` exemptés | fait | `tests/http.rs` |
 | `--api-root-path` (préfixe de toutes les routes) | fait | `tests/http.rs` |
-| CLI + environnement : **l'environnement écrase le flag** | fait | `tests/shutdown.rs` |
+| CLI + environnement : **l'environnement écrase le flag**, alias `serve`, `--version` avec commit/date | fait | `tests/shutdown.rs`, `src/config.rs` |
 | Budget de requête `--api-timeout` → `503` | fait | `src/api/middleware.rs` |
-| Arrêt gracieux : SIGTERM/SIGINT, drain borné par `--api-shutdown-timeout` | fait | `tests/shutdown.rs` |
+| Arrêt gracieux : SIGTERM/SIGINT, drain des requêtes en vol borné par `--api-shutdown-timeout`, second signal immédiat | fait | `tests/shutdown.rs` |
 | Office in-process : `office2pdf` pour docx/xlsx/pptx, toujours embarqué | fait | `tests/engines.rs`, `src/engines/office.rs` |
 | LibreOffice optionnel : détection, sous-processus prioritaire, profil jetable, timeout, kill | fait | `tests/engines.rs`, `src/engines/libreoffice.rs` |
 | Champs LibreOffice documentés non implémentés → `501` nommant le champ | fait | `tests/engines.rs` |
@@ -46,9 +46,9 @@ aujourd'hui, pas ce qu'il fera. Toute ligne « fait » est couverte par un test 
 | File bornée par moteur, `429` + `Retry-After: 1` | fait | `src/api/queue.rs`, `tests/engines.rs` |
 | Expansion des `archives` : ratio 20, 10 000 entrées, taille totale, un niveau, chemins réduits | fait | `src/api/request.rs`, `tests/engines.rs` |
 | Allow-list / deny-list des hôtes sortants | fait | `src/config.rs`, `tests/engines.rs` |
-| Binaire statique `x86_64-unknown-linux-musl` | fait | `docs/07`, CI de release |
+| Binaires statiques musl `x86_64` et `aarch64`, release GitHub + `SHA256SUMS` | fait (workflows ; aucun tag poussé ici) | `.github/workflows/ci.yml`, `.github/workflows/release.yml` |
 | Sentry : 5xx reportables + logs `WARN`/`ERROR` + panics, DSN optionnel (vérifié contre Rustrak, projet 9) | fait | `deploy/sentry.md`, `src/error.rs`, `src/main.rs` |
-| Image `scratch` + `deploy/compose.yaml` | écrit, **non construit dans cet environnement** | `deploy/` |
+| Image `scratch` + `deploy/compose.yaml` (sans Obscura ni LibreOffice embarqués : externes optionnels) | écrit, **non construit dans cet environnement** | `deploy/`, `.github/workflows/release.yml` |
 
 ## Ce qui répond `501` aujourd'hui
 

@@ -177,7 +177,8 @@ the same PDF `pipe` executor when `stages` is present.
   `Router::oneshot`, assert status + headers + body. No server, no port, no network — except the two
   `downloadFrom` tests that start a local listener on `127.0.0.1:0`.
 - `tests/shutdown.rs` is the only test that touches the OS: free-port helper, `kill -TERM`, reads
-  `CARGO_BIN_EXE_gotenberg-rs`. Keep it fast; it waits on process exit, not on a fixed sleep.
+  `CARGO_BIN_EXE_gotenberg-rs`. It checks env precedence, the `serve` alias, drain of an in-flight
+  conversion and immediate exit on a second signal. Keep it fast; it waits on process exit.
 - `tests/parity.rs` reads the vendored OpenAPI and generates the field/required/unknown-field checks,
   maps every error status code, checks contract headers and runs the golden corpus in `tests/corpus/`
   (PDF, DOCX, HTML: status, headers, page count, HTML page `MediaBox` + raster image). The real HTML

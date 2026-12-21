@@ -1,8 +1,11 @@
 # Static musl build, then an empty runtime image.
 #
-# The binary has no runtime dependency: no Go, no Chromium, no LibreOffice yet. The only
-# things it needs next to it are a CA bundle (outbound `downloadFrom` over TLS) and a
-# writable `/tmp` (one temp directory per request, removed on drop).
+# The binary has no bundled runtime dependency: no Go, no Chromium, no LibreOffice. Embedded:
+# `lopdf` PDF stages and `office2pdf` for DOCX/XLSX/PPTX. Optional external engines are not
+# in the image: a static Obscura binary can be mounted and pointed to with RENDERER_BIN
+# (without it `/forms/chromium/*` answers 404), and `--libreoffice-bin` enables `soffice`
+# for ODF/legacy formats. The image needs a CA bundle (outbound `downloadFrom` over TLS)
+# and a writable `/tmp` (one temp directory per request, removed on drop).
 
 # syntax=docker/dockerfile:1
 FROM rust:1.100-bookworm AS build
@@ -14,7 +17,7 @@ RUN apt-get update \
     && rustup target add x86_64-unknown-linux-musl
 
 WORKDIR /src
-COPY Cargo.toml Cargo.lock ./
+COPY Cargo.toml Cargo.lock build.rs ./
 COPY src ./src
 COPY tests ./tests
 RUN cargo build --release --target x86_64-unknown-linux-musl \
