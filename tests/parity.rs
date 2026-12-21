@@ -217,6 +217,7 @@ fn every_documented_error_code_is_mapped() {
         (Error::NotFound(String::new()), 404),
         (Error::MethodNotAllowed(String::new()), 405),
         (Error::Conflict(String::new()), 409),
+        (Error::ClientClosed(String::new()), 499),
         (Error::TooLarge(String::new()), 413),
         (Error::UnsupportedMediaType(String::new()), 415),
         (Error::Unprocessable(String::new()), 422),

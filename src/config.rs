@@ -12,6 +12,17 @@ use clap::Parser;
 
 use crate::error::Error;
 
+/// Version plus build metadata, shown by `--version`. `/version` keeps the package version
+/// alone, as the OpenAPI describes.
+pub const LONG_VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    " (commit ",
+    env!("GOTENBERG_RS_COMMIT"),
+    ", built ",
+    env!("GOTENBERG_RS_BUILD_DATE"),
+    ")"
+);
+
 /// Parse `30s`, `5m`, `1h`.
 fn parse_duration(value: &str) -> Result<Duration, String> {
     humantime::parse_duration(value).map_err(|e| format!("invalid duration '{value}': {e}"))
@@ -27,10 +38,11 @@ fn parse_bytes(value: &str) -> Result<u64, String> {
 #[derive(Debug, Clone, Parser)]
 #[command(
     name = "gotenberg-rs",
-    version,
+    version = crate::config::LONG_VERSION,
+    long_version = crate::config::LONG_VERSION,
     about = "Gotenberg 9 compatible document-to-PDF engine",
-    long_about = "Serves the Gotenberg 9 HTTP API. Routes whose engine is not built yet answer 501 \
-                  with a typed problem document; nothing degrades silently."
+    long_about = "Serves the Gotenberg 9 HTTP API. Unsupported routes and documented options answer a \
+                  typed 501 (an absent renderer answers 404); nothing degrades silently."
 )]
 pub struct Config {
     /// Port the HTTP server listens on.
@@ -143,8 +155,15 @@ pub struct Config {
 
 impl Config {
     /// Parse the command line, then let the environment override it.
+    ///
+    /// Both `gotenberg-rs --api-port 3000` and `gotenberg-rs serve --api-port 3000` are
+    /// accepted; `serve` is a compatibility alias with no effect on the flags.
     pub fn load() -> Result<Self, Error> {
-        let mut config = Self::parse();
+        let mut args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+        if args.get(1).and_then(|arg| arg.to_str()) == Some("serve") {
+            args.remove(1);
+        }
+        let mut config = Self::parse_from(args);
         config.apply_env()?;
         config.validate()?;
         Ok(config)
@@ -428,6 +447,13 @@ mod tests {
         assert!(config.is_public_path("/api/health"));
         assert!(config.is_public_path("/api"));
         assert!(!config.is_public_path("/api/forms/pdf/merge"));
+    }
+
+    #[test]
+    fn the_long_version_names_the_commit_and_build_date() {
+        assert!(LONG_VERSION.starts_with(env!("CARGO_PKG_VERSION")));
+        assert!(LONG_VERSION.contains("commit "), "{LONG_VERSION}");
+        assert!(LONG_VERSION.contains("built "), "{LONG_VERSION}");
     }
 
     #[test]

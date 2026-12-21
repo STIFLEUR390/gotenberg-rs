@@ -37,6 +37,11 @@ pub enum Error {
     #[error("{0}")]
     Conflict(String),
 
+    /// The client closed the connection before a response could be written. Non-standard
+    /// `499`, kept in the status table even though no normal response path returns it.
+    #[error("{0}")]
+    ClientClosed(String),
+
     /// The engine's queue is full: the caller should retry shortly.
     #[error("{0}")]
     QueueFull(String),
@@ -75,6 +80,7 @@ impl Error {
             Error::NotFound(_) => StatusCode::NOT_FOUND,
             Error::MethodNotAllowed(_) => StatusCode::METHOD_NOT_ALLOWED,
             Error::Conflict(_) => StatusCode::CONFLICT,
+            Error::ClientClosed(_) => StatusCode::from_u16(499).unwrap_or(StatusCode::BAD_REQUEST),
             Error::QueueFull(_) => StatusCode::TOO_MANY_REQUESTS,
             Error::TooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             Error::UnsupportedMediaType(_) => StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -93,6 +99,7 @@ impl Error {
             Error::NotFound(_) => "not-found",
             Error::MethodNotAllowed(_) => "method-not-allowed",
             Error::Conflict(_) => "conflict",
+            Error::ClientClosed(_) => "client-closed",
             Error::QueueFull(_) => "queue-full",
             Error::TooLarge(_) => "payload-too-large",
             Error::UnsupportedMediaType(_) => "unsupported-media-type",
@@ -113,6 +120,7 @@ impl Error {
             Error::NotFound(_) => "Not found",
             Error::MethodNotAllowed(_) => "Method not allowed",
             Error::Conflict(_) => "Conflict",
+            Error::ClientClosed(_) => "Client closed request",
             Error::QueueFull(_) => "Queue full",
             Error::TooLarge(_) => "Request too large",
             Error::UnsupportedMediaType(_) => "Unsupported media type",
@@ -134,6 +142,7 @@ impl Error {
             | Error::NotFound(m)
             | Error::MethodNotAllowed(m)
             | Error::Conflict(m)
+            | Error::ClientClosed(m)
             | Error::TooLarge(m)
             | Error::UnsupportedMediaType(m)
             | Error::Unprocessable(m)

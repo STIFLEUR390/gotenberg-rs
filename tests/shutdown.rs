@@ -1,7 +1,12 @@
 //! Process-level checks: the binary binds, honours the environment over the flags, and
 //! drains on SIGTERM.
 
-use std::{net::TcpListener, process::Stdio, time::Duration};
+use std::{
+    net::TcpListener,
+    path::Path,
+    process::Stdio,
+    time::{Duration, Instant},
+};
 
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -27,6 +32,46 @@ async fn http_get(port: u16, path: &str) -> String {
         .split_once("\r\n\r\n")
         .map(|(_, body)| body.to_string())
         .unwrap_or(response)
+}
+
+async fn http_post_docx(port: u16) -> std::io::Result<String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let boundary = "----gotenberg-rs-shutdown";
+    let body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"a.docx\"\r\n\
+         Content-Type: application/octet-stream\r\n\r\nx\r\n--{boundary}--\r\n"
+    );
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
+    let head = format!(
+        "POST /forms/libreoffice/convert HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+         Content-Type: multipart/form-data; boundary={boundary}\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes()).await?;
+    stream.write_all(body.as_bytes()).await?;
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await?;
+    Ok(response)
+}
+
+async fn wait_for_path(path: &Path) -> bool {
+    for _ in 0..100 {
+        if path.exists() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    false
+}
+
+async fn send_term(pid: u32) {
+    let killed = Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status()
+        .await
+        .expect("kill is available");
+    assert!(killed.success());
 }
 
 async fn wait_until_up(port: u16) -> bool {
@@ -102,6 +147,7 @@ async fn renderer_flags_environment_overrides_the_flags() {
     let port = free_port();
     let mut child = Command::new(env!("CARGO_BIN_EXE_gotenberg-rs"))
         .args([
+            "serve",
             "--api-bind-ip",
             "127.0.0.1",
             "--api-port",
@@ -147,4 +193,122 @@ async fn renderer_flags_environment_overrides_the_flags() {
         .expect("the process leaves on SIGTERM")
         .unwrap();
     assert!(status.success());
+}
+
+#[tokio::test]
+async fn sigterm_drains_an_in_flight_conversion() {
+    let _guard = SPAWN_LOCK.lock().await;
+    let temp = tempfile::TempDir::new().unwrap();
+    let marker = temp.path().join("started");
+    let script = temp.path().join("soffice");
+    std::fs::write(
+        &script,
+        format!(
+            r#"#!/bin/sh
+outdir=''
+input=''
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --outdir) outdir="$2"; shift 2 ;;
+    --convert-to) shift 2 ;;
+    -env:*) shift ;;
+    --*) shift ;;
+    *) input="$1"; shift ;;
+  esac
+done
+: > '{}'
+sleep 0.4
+base=$(basename "$input")
+printf '%%PDF-1.7 fake' > "$outdir/$base.pdf"
+"#,
+            marker.display()
+        ),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let port = free_port();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gotenberg-rs"))
+        .args([
+            "--api-bind-ip",
+            "127.0.0.1",
+            "--api-port",
+            &port.to_string(),
+            "--libreoffice-bin",
+            script.to_str().unwrap(),
+            "--api-shutdown-timeout",
+            "3s",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("the binary starts");
+    assert!(wait_until_up(port).await, "the server must listen");
+    let post = tokio::spawn(http_post_docx(port));
+    assert!(wait_for_path(&marker).await, "the conversion must start");
+    let pid = child.id().unwrap();
+    send_term(pid).await;
+    let response = post.await.unwrap().expect("the in-flight request answers");
+    assert!(
+        response.starts_with("HTTP/1.1 200"),
+        "drain must let the in-flight request finish: {response}"
+    );
+    assert!(response.contains("%PDF-1.7 fake"), "{response}");
+    let status = tokio::time::timeout(Duration::from_secs(10), child.wait())
+        .await
+        .expect("the process leaves after draining")
+        .unwrap();
+    assert!(status.success(), "SIGTERM must exit 0, got {status}");
+}
+
+#[tokio::test]
+async fn a_second_signal_leaves_immediately() {
+    let _guard = SPAWN_LOCK.lock().await;
+    let temp = tempfile::TempDir::new().unwrap();
+    let marker = temp.path().join("started");
+    let script = temp.path().join("soffice");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\n: > '{}'\nexec sleep 5\n", marker.display()),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let port = free_port();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gotenberg-rs"))
+        .args([
+            "--api-bind-ip",
+            "127.0.0.1",
+            "--api-port",
+            &port.to_string(),
+            "--libreoffice-bin",
+            script.to_str().unwrap(),
+            "--api-shutdown-timeout",
+            "10s",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("the binary starts");
+    assert!(wait_until_up(port).await, "the server must listen");
+    let post = tokio::spawn(http_post_docx(port));
+    assert!(wait_for_path(&marker).await, "the conversion must start");
+    let pid = child.id().unwrap();
+    send_term(pid).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let started = Instant::now();
+    send_term(pid).await;
+    let status = tokio::time::timeout(Duration::from_secs(2), child.wait())
+        .await
+        .expect("the second SIGTERM exits without waiting for the drain budget")
+        .unwrap();
+    assert!(status.success(), "second SIGTERM must exit 0, got {status}");
+    assert!(started.elapsed() < Duration::from_secs(2));
+    post.abort();
 }
