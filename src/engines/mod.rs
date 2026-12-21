@@ -1,18 +1,23 @@
-//! Conversion engines.
-//!
-//! One engine exists today: LibreOffice, as an optional subprocess. The PDF engine and the
-//! Obscura renderer are not written, so their routes keep answering `501` — with a typed
-//! document, never by pretending.
+//! Conversion engines: Office (LibreOffice or embedded `office2pdf`), PDF (`lopdf`) and
+//! the HTML/URL renderer (Obscura over CDP). A route whose engine is absent answers a typed
+//! error, never a silent degradation.
 
+pub mod css;
 pub mod libreoffice;
+pub mod markdown;
+pub mod obscura;
 pub mod office;
 pub mod pdf;
+pub mod renderer;
 
 use std::path::PathBuf;
+
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     api::{output::Output, queue::Queue, request::Job},
     config::Config,
+    engines::renderer::HtmlRenderer,
     error::Error,
 };
 
@@ -95,6 +100,8 @@ pub struct Engines {
     pub libreoffice: Option<libreoffice::LibreOffice>,
     /// Always built in: the in-process fallback that makes the route work in the scratch image.
     pub office: office::Office,
+    /// Obscura when installed and `--renderer obscura`; `None` ⇒ render routes answer 404.
+    pub renderer: Option<Box<dyn HtmlRenderer>>,
 }
 
 impl Engines {
@@ -115,10 +122,40 @@ impl Engines {
                 None
             }
         };
+        let renderer = if config.renderer == "none" {
+            tracing::info!("/forms/chromium/* disabled by --renderer none");
+            None
+        } else {
+            match find_binary(config.renderer_bin.as_deref(), "obscura") {
+                Some(bin) => {
+                    tracing::info!(path = %bin.display(), "Obscura renderer found");
+                    Some(
+                        Box::new(obscura::Obscura::new(bin, config.renderer_max_queue_size))
+                            as Box<dyn HtmlRenderer>,
+                    )
+                }
+                None => {
+                    tracing::info!(
+                        "Obscura not found, /forms/chromium/* will answer 404 \
+                         (set --renderer-bin or RENDERER_BIN)"
+                    );
+                    None
+                }
+            }
+        };
         Self {
             libreoffice,
             office: office::Office::new(capacity),
+            renderer,
         }
+    }
+
+    /// What actually serves `/forms/chromium/*` right now.
+    pub fn renderer_status(&self) -> &'static str {
+        self.renderer
+            .as_ref()
+            .map(|renderer| renderer.name())
+            .unwrap_or("not-implemented")
     }
 
     /// What actually serves `/forms/libreoffice/convert` right now.
@@ -130,13 +167,25 @@ impl Engines {
         }
     }
 
-    pub async fn convert(&self, job: &Job, config: &Config) -> Result<Vec<Output>, Error> {
+    pub async fn convert(
+        &self,
+        job: &Job,
+        config: &Config,
+        cancel: CancellationToken,
+    ) -> Result<Vec<Output>, Error> {
         match job.route.path {
             // soffice first when configured: full format support and the closest fidelity.
             // Otherwise the built-in OOXML engine, so a scratch image can still convert.
             "/forms/libreoffice/convert" => match &self.libreoffice {
                 Some(engine) => engine.convert(job, config).await,
                 None => self.office.convert(job, config).await,
+            },
+            path if path.starts_with("/forms/chromium/") => match &self.renderer {
+                Some(renderer) => renderer.render(job, config, cancel).await,
+                None => Err(Error::NotFound(format!(
+                    "{path} is not available: the Obscura renderer is disabled or not installed \
+                     (--renderer obscura and --renderer-bin or PATH)"
+                ))),
             },
             path if path.starts_with("/forms/pdf/") => pdf::convert(job, config).await,
             other => Err(Error::Unimplemented(format!(

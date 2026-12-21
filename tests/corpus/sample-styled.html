@@ -1,0 +1,18 @@
+<!doctype html>
+<html>
+  <head>
+    <style>
+      @page { margin: 0; }
+      html, body { margin: 0; padding: 0; font-family: sans-serif; }
+      .legacy { display: -webkit-box; -webkit-box-orient: vertical; width: 2in; padding: 10mm; }
+      .legacy > div { -webkit-box-flex: 1; background: #ddeeff; height: 0.5in; }
+      .floated { float: inline-start; width: 1in; height: 1in; background: #ffddaa; }
+      .clipped { position: absolute; left: 3in; top: 1in; width: 2in; height: 2in; clip: rect(0px, 1in, 1in, 0px); background: #aa3333; }
+    </style>
+  </head>
+  <body>
+    <div class="legacy"><div>Legacy flex</div></div>
+    <div class="floated">Float</div>
+    <div class="clipped">Clipped</div>
+  </body>
+</html>

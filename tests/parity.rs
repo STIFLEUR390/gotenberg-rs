@@ -224,6 +224,7 @@ fn every_documented_error_code_is_mapped() {
         (Error::Internal(String::new()), 500),
         (Error::Unimplemented(String::new()), 501),
         (Error::Timeout(String::new()), 503),
+        (Error::Unavailable(String::new()), 503),
     ];
     for (error, expected) in cases {
         assert_eq!(error.status().as_u16(), expected);
@@ -266,10 +267,44 @@ struct GoldenExpectation {
     content_type: String,
     filename: Option<String>,
     pages: Option<usize>,
+    #[serde(default)]
+    requires_renderer: bool,
+    #[serde(default)]
+    page_bbox: Option<[f64; 4]>,
+    #[serde(default)]
+    has_image: Option<bool>,
+}
+
+fn renderer_binary() -> Option<String> {
+    if let Ok(path) = std::env::var("OBSCURA_BIN") {
+        if !path.is_empty() {
+            return Some(path);
+        }
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("obscura"))
+        .find(|candidate| candidate.is_file())
+        .map(|candidate| candidate.to_string_lossy().into_owned())
+}
+
+fn golden_app() -> (Router, bool) {
+    match renderer_binary() {
+        Some(bin) => (
+            api::router(Config::parse_from([
+                "gotenberg-rs",
+                "--renderer-bin",
+                bin.as_str(),
+            ])),
+            true,
+        ),
+        None => (api::router(Config::parse_from(["gotenberg-rs"])), false),
+    }
 }
 
 #[tokio::test]
-async fn golden_corpus_checks_status_headers_and_page_count() {
+async fn golden_corpus_checks_status_headers_page_count_and_page_box() {
+    let (app, has_renderer) = golden_app();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus");
     let expected: std::collections::BTreeMap<String, GoldenExpectation> =
         serde_json::from_str(&std::fs::read_to_string(root.join("expected.json")).unwrap())
@@ -286,7 +321,15 @@ async fn golden_corpus_checks_status_headers_and_page_count() {
         for (name, value) in &expectation.fields {
             parts.push((name.as_str(), None, value.as_bytes()));
         }
-        let (status, headers, body) = send(app(), post(&expectation.route, &parts)).await;
+        let (status, headers, body) = send(app.clone(), post(&expectation.route, &parts)).await;
+        if expectation.requires_renderer && !has_renderer {
+            assert_eq!(
+                status,
+                StatusCode::NOT_FOUND,
+                "{fixture}: renderer is unavailable"
+            );
+            continue;
+        }
         assert_eq!(
             status.as_u16(),
             expectation.status,
@@ -315,6 +358,33 @@ async fn golden_corpus_checks_status_headers_and_page_count() {
                 if let Some(pages) = expectation.pages {
                     let doc = lopdf::Document::load_mem(&body).unwrap();
                     assert_eq!(doc.get_pages().len(), pages, "{fixture} page count");
+                    if let Some(expected_box) = expectation.page_bbox {
+                        let page_id = *doc.get_pages().values().next().expect("one page");
+                        let page = doc.get_dictionary(page_id).expect("page dictionary");
+                        let media_box = page
+                            .get(b"MediaBox")
+                            .and_then(|value| value.as_array())
+                            .expect("MediaBox array");
+                        let values: Vec<f64> = media_box
+                            .iter()
+                            .map(|value| value.as_float().map(|v| v as f64).unwrap_or(0.0))
+                            .collect();
+                        assert_eq!(values, expected_box.to_vec(), "{fixture} MediaBox");
+                    }
+                    if expectation.has_image == Some(true) {
+                        let image = doc.objects.values().any(|object| match object {
+                            lopdf::Object::Stream(stream) => {
+                                stream
+                                    .dict
+                                    .get(b"Subtype")
+                                    .ok()
+                                    .and_then(|value| value.as_name().ok())
+                                    == Some(b"Image")
+                            }
+                            _ => false,
+                        });
+                        assert!(image, "{fixture}: raster PDF must embed an image");
+                    }
                 }
             }
             None => {

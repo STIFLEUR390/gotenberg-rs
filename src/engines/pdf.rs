@@ -8,7 +8,7 @@
 pub mod pages;
 
 mod ops;
-mod pipe;
+pub(crate) mod pipe;
 mod stamps;
 
 use std::{
@@ -38,17 +38,27 @@ const MAX_TREE_DEPTH: usize = 32;
 const MAX_STREAM_BYTES: usize = 256 * 1024 * 1024;
 
 #[derive(Debug)]
-struct OwnedUpload {
-    filename: String,
-    path: PathBuf,
+pub(crate) struct OwnedUpload {
+    pub(crate) filename: String,
+    pub(crate) path: PathBuf,
 }
 
 #[derive(Debug)]
-struct OwnedRequest {
-    route: &'static str,
-    temp: PathBuf,
-    uploads: Vec<OwnedUpload>,
-    fields: BTreeMap<String, String>,
+pub(crate) struct OwnedRequest {
+    pub(crate) route: &'static str,
+    pub(crate) temp: PathBuf,
+    pub(crate) uploads: Vec<OwnedUpload>,
+    pub(crate) fields: BTreeMap<String, String>,
+}
+
+/// Applies a PDF stage pipeline to a rendered PDF (used by `/forms/chromium/convert/*`).
+pub(crate) fn pipe_route_for_render(req: OwnedRequest) -> Result<Vec<Output>, Error> {
+    pipe::pipe_route(&req)
+}
+
+/// File names referenced by a `stages` field, validated before anything is rendered.
+pub(crate) fn pipe_referenced_files(raw: &str) -> Result<Vec<String>, Error> {
+    pipe::referenced_file_names(raw)
 }
 
 pub async fn convert(job: &Job, config: &Config) -> Result<Vec<Output>, Error> {

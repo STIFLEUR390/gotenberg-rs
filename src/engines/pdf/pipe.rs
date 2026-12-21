@@ -839,6 +839,21 @@ fn stage_file_names(stage: &Stage) -> Vec<String> {
     }
 }
 
+pub(crate) fn referenced_file_names(raw: &str) -> Result<Vec<String>, Error> {
+    let stages = parse_stages(raw)?;
+    validate_stage_options(&stages)?;
+    validate_order(&stages)?;
+    let mut names = Vec::new();
+    for stage in &stages {
+        for name in stage_file_names(stage) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    Ok(names)
+}
+
 struct PipeDoc {
     name: String,
     doc: Document,
@@ -1066,7 +1081,7 @@ fn extract_attachments_outputs(
     Ok(outputs)
 }
 
-pub(super) fn pipe_route(req: &OwnedRequest) -> Result<Vec<Output>, Error> {
+pub(crate) fn pipe_route(req: &OwnedRequest) -> Result<Vec<Output>, Error> {
     reject_options(req, &["stages"])?;
     let raw = field_str(req, "stages").ok_or_else(|| {
         Error::BadRequest(

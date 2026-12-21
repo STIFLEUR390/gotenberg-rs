@@ -1,6 +1,6 @@
 # 07 — Parité et feuille de route
 
-État réel du code au 27/11/2026, version `0.1.0`. Ce document décrit ce que le binaire **fait**
+État réel du code au 21/12/2026, version `0.1.0`. Ce document décrit ce que le binaire **fait**
 aujourd'hui, pas ce qu'il fera. Toute ligne « fait » est couverte par un test du dépôt.
 
 ## Ce qui est en place
@@ -35,6 +35,13 @@ aujourd'hui, pas ce qu'il fera. Toute ligne « fait » est couverte par un test 
 | PDF flux : `optimize`, `compress`, `uncompress`, `encrypt`/`decrypt` (aes256/aes128/rc4-128/rc4-40) | fait | `src/engines/pdf/ops.rs`, `src/engines/pdf/pipe.rs`, `tests/pdf.rs` |
 | PDF décoratif : `stamp-text`, `stamp-image`, `stamp-pdf`, `watermark` (stage), `set-metadata` | fait | `src/engines/pdf/stamps.rs`, `src/engines/pdf/ops.rs`, `tests/pdf.rs` |
 | PDF `pipe` : stages typés, validation d'ordre avant exécution, `501` pour `remediate`/`sign`/`pdfa` | fait | `src/engines/pdf/pipe.rs`, `tests/pdf.rs` |
+| Renderer Obscura 0.2.9 (seul moteur, aucun Chromium) : processus unique sur port éphémère + `--ready-file`, `--allow-private-network` seulement si `--deny-private-ips=false` | fait | `src/engines/obscura.rs`, `tests/renderer.rs` |
+| Renderer : un `BrowserContext` + une connexion CDP par requête, libération à la fin ou au `Drop`, isolation cookies/`localStorage`, `CancellationToken` à la déconnexion, redémarrage unique puis `503`, file `--renderer-max-queue-size` (`429`) | fait | `src/engines/obscura.rs`, `tests/renderer.rs` |
+| `/forms/chromium/convert/{html,markdown,url}` : `index.html` requis, `url` `http(s)` uniquement, papier/marges/`scale`/`landscape`/`singlePage`/`nativePages`/`printBackground`, `waitDelay`/`waitFor*`, `failOn*` (défaut `[499,599]` → `409`), `cookies`, `extraHttpHeaders` (≤ 64, `;scope=<regex>`), `userAgent`, `emulatedMediaFeatures`, `stages` PDF | fait | `src/engines/obscura.rs`, `tests/renderer.rs` |
+| `/forms/chromium/screenshot/{html,markdown,url}` : `width`/`height` (800×600), `clip`, `selector`, `format` png/jpeg/webp, `quality` 1–100, `optimizeForSpeed`, `deviceScaleFactor`, `omitBackground` ; sortie servie comme un PDF | fait | `src/engines/obscura.rs`, `tests/renderer.rs` |
+| Markdown : `index.html` limité au texte, commentaires et `{{ toHTML "<fichier>" }}` (sinon `400`), CommonMark + tables/footnotes (`pulldown-cmark`), assainissement `ammonia` | fait | `src/engines/markdown.rs`, `tests/renderer.rs` |
+| Passe CSS de compatibilité avant impression (flex/float hérités, préfixes, unités absolues/viewport, `@page` partiel, `clip: rect` → `clip-path`) | fait | `src/engines/css.rs`, `tests/renderer.rs` |
+| Corpus golden HTML : nombre de pages, `MediaBox`, image raster (pas de couche de texte dans le PDF Obscura) ; activé quand `OBSCURA_BIN` ou `obscura` est disponible, sinon vérifie le `404` du moteur absent | fait | `tests/parity.rs`, `tests/corpus/expected.json` |
 | Parité OpenAPI générée, corpus golden (PDF/DOCX/HTML), fuzz `pages`/`lopdf`, `cargo deny`, CI (fmt, clippy, tests, musl x86_64/aarch64, fuzz build) | fait | `tests/parity.rs`, `tests/corpus/`, `fuzz/`, `deny.toml`, `.github/workflows/ci.yml` |
 | File bornée par moteur, `429` + `Retry-After: 1` | fait | `src/api/queue.rs`, `tests/engines.rs` |
 | Expansion des `archives` : ratio 20, 10 000 entrées, taille totale, un niveau, chemins réduits | fait | `src/api/request.rs`, `tests/engines.rs` |
@@ -45,24 +52,25 @@ aujourd'hui, pas ce qu'il fera. Toute ligne « fait » est couverte par un test 
 
 ## Ce qui répond `501` aujourd'hui
 
-Les routes de rendu, les opérations PDF qui ne sont pas encore écrites, les options PDF ou LibreOffice
-documentées mais non implémentées (par exemple `fileBookmarks`, `format=markdown`) :
+Les opérations PDF qui ne sont pas encore écrites, les options PDF ou LibreOffice documentées mais non
+implémentées, et les options du renderer sans équivalent dans Obscura 0.2.9 :
 
 | Parent Kanéo | Ce qui manque |
 |---|---|
 | #9 Moteur PDF `lopdf` | les opérations PDF hors périmètre initial (`compose`, `redact`, `set-form`, `form`, `convert-colors`, `flatten-transparency`, `autotag`, `render`, `validate`, `remediate`, `sign`, `timestamp`), les options `fileBookmarks`, `format=markdown`, `dedup`, `recompressImages`, `subsetFonts`, et les options LibreOffice `native*` |
 | #5 Office | ODF et formats hérités (`.odt`, `.doc`, `.xls`, `.ppt`) : nécessitent `soffice` fourni par l'exploitant |
-| #10 Renderer HTML/URL | Obscura (seul moteur, pas de Chromium), `convert/*`, `screenshot/*` |
+| #10 Renderer HTML/URL | `header.html`/`footer.html`, `preferCssPageSize`, `nativeTaggedPdf`, `nativeBookmarks`, `omitBackground` sur `convert`, `emulatedMediaType` non natif, `emulatedMediaFeatures` hors `prefers-color-scheme`/`prefers-reduced-motion` (chacun nommé dans le `detail`) |
 
-Le `501` est un document `problem+json` typé (`.../problems/unimplemented`) qui nomme la route et dit
-qu'aucune conversion n'a été tentée. Rien ne renvoie `200` pour un travail non fait.
+Le `501` est un document `problem+json` typé (`.../problems/unimplemented`) qui nomme la route ou le champ
+et dit qu'aucune conversion n'a été tentée. Rien ne renvoie `200` pour un travail non fait. Un renderer
+absent (`--renderer none`, binaire introuvable) répond `404` sur les six routes `/forms/chromium/*`.
 
 ## Écarts assumés avec Gotenberg 9
 
 | Sujet | Gotenberg 9 | gotenberg-rs |
 |---|---|---|
 | Corps d'erreur | `text/plain` | `application/problem+json` par défaut, `text/plain` si `Accept: text/plain` |
-| Moteur absent | `404` (variante d'image) | `501` explicite tant que le moteur n'est pas écrit |
+| Moteur absent | `404` (variante d'image) | renderer absent ⇒ `404` ; options PDF/LibreOffice non écrites ⇒ `501` nommant le champ ; moteur PDF (lopdf) partiel |
 | PDF partiel | toutes les opérations | `lopdf` couvre pages, attachments, bookmarks, texte, `pipe`, métadonnées, sécurité, stamps et flux ; le reste répond `501`, les signatures sont refusées sans `dropSignatures` |
 | `optimize` | dédup/compression images/sous-ensembles de polices | GC des objets orphelins + compression des flux + object streams ; `dedup`, `recompressImages` et `subsetFonts` explicites répondent `501` |
 | `extract-text` | `format=markdown` et options invisibles/artéfacts/annotations | `format=text` (pages jointes par form-feed) ; les autres options répondent `501` |
@@ -70,12 +78,14 @@ qu'aucune conversion n'a été tentée. Rien ne renvoie `200` pour un travail no
 | Ordre des fichiers | alphanumérique toujours | ordre d'upload, `alnum` sur demande, valeur appliquée renvoyée |
 | `--deny-private-ips` | `false` | `true` |
 | Limites corps / fichier | aucune par défaut | 50 MB / 25 MB, surchargeables |
-| Archive d'entrée (`archives`) | décompressée | acceptée comme substitut de `files`, décompression pas encore écrite → `501` |
+| Archive d'entrée (`archives`) | décompressée | décompressée sous limites (ratio 20, 10 000 entrées, total corps, un niveau) |
 | Moteur de rendu | Chromium, `--chromium-*` | **Obscura seul**, aucun Chromium ; routes `/forms/chromium/*` conservées ; flags `--renderer-*` |
 | Office | LibreOffice pour tout | `soffice` s'il est fourni, sinon `office2pdf` embarqué pour docx/xlsx/pptx ; ODF/hérité sans `soffice` ⇒ `501` |
-| CSS non supporté | n/a (Chromium) | réécrit quand un équivalent existe, sinon écart assumé et documenté (`docs/06-rust-stack.md`) |
+| CSS non supporté | n/a (Chromium) | réécrit quand un équivalent existe (HTML/Markdown téléversés ; pas les pages `url`), sinon écart assumé et documenté dans `docs/06-rust-stack.md` |
+| PDF depuis le renderer | texte vectoriel, en-têtes/pieds, balisage, signets | PDF **raster** Obscura 0.2.9 (pas de couche de texte) ; en-têtes/pieds, `preferCssPageSize`, `nativeTaggedPdf`, `nativeBookmarks` ⇒ `501` |
 
 ## Feuille de route
 
-L'ordre des parents Kanéo est l'ordre d'implémentation : contrat HTTP et socle (fait), packaging,
-moteur PDF (#9), renderer (#10), qualité (#8). Les sous-tâches de chaque parent portent les critères d'acceptation.
+L'ordre des parents Kanéo était l'ordre d'implémentation : contrat HTTP et socle, packaging, moteur PDF
+(#9), renderer (#10), qualité (#8) — ces parents sont faits en v0.1.0. Les limites restantes sont celles
+listées ci-dessus (options PDF/LibreOffice/renderer non écrites, CSS hors sous-ensemble Obscura, PDF raster).

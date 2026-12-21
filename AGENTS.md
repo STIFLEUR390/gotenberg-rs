@@ -11,9 +11,11 @@ Drop-in means routes, form field names, headers and error text keep working for 
 Status (v0.1.0): the HTTP surface and its socle work — multipart contract, error model, auth,
 `downloadFrom`, output naming, CLI/env, graceful shutdown. Office converts in-process (`office2pdf`)
 or through optional `soffice`; the `lopdf` PDF engine covers pages, structural stages, attachments,
-bookmarks, text, `pipe`, metadata, encryption, stamps and flow stages. The renderer and remaining PDF
-routes/options answer `501` with a typed problem document. `docs/07-parity-and-roadmap.md` is the
-per-line inventory, each line naming the test that proves it.
+bookmarks, text, `pipe`, metadata, encryption, stamps and flow stages. The HTML/URL renderer is
+**Obscura 0.2.9 over raw CDP** (no Chromium): convert/screenshot HTML, Markdown and URL, per-request
+`BrowserContext`, cancellation, queue and restart. Its PDF is raster; remaining PDF routes/options and
+Obscura options without an equivalent answer `501` with a typed problem document.
+`docs/07-parity-and-roadmap.md` is the per-line inventory, each line naming the test that proves it.
 
 ## Honesty rule (hard)
 
@@ -32,6 +34,8 @@ cargo test --test http a_body_over_the_limit      # one integration test
 cargo deny check                                  # deny.toml: advisories, bans, licenses, sources
 cargo fuzz run pages_parse fuzz/corpus/pages_parse
 cargo build --release --target x86_64-unknown-linux-musl
+OBSCURA_BIN=/path/to/obscura cargo test        # also runs the real renderer and golden HTML tests
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_BUILD_JOBS=1 cargo test  # memory-cgroup-safe link/test builds
 ```
 
 The musl build needs a C toolchain for musl: `sudo apt install musl-tools` (`aws-lc-sys` and `ring`
@@ -63,7 +67,12 @@ src/engines/pdf/pages.rs    Gotenberg-compatible page selection grammar + typed 
 src/engines/pdf/ops.rs      insert, metadata, optimize, encrypt/decrypt, detach
 src/engines/pdf/stamps.rs   stamp-text/image/pdf placement and drawing
 src/engines/pdf/pipe.rs     typed stages, order validation and stage executor
+src/engines/renderer.rs     `HtmlRenderer` trait + `RenderCapabilities` (dispatch and `/health`)
+src/engines/obscura.rs      raw CDP client, lazy Obscura process, per-request BrowserContext, PDF/screenshot options
+src/engines/markdown.rs     restricted Go-template subset + pulldown-cmark + ammonia sanitization
+src/engines/css.rs          CSS compatibility pass before print (HTML in → HTML out)
 tests/engines.rs    LibreOffice via a fake `soffice` script, queue, archives, allow/deny lists
+tests/renderer.rs   renderer validation, fake CDP (queue/restart/cancel), real Obscura gated by `OBSCURA_BIN`
 tests/pdf.rs        PDF engine routes through Router::oneshot (synthetic PDFs, no fixture)
 tests/parity.rs     OpenAPI parity, status codes/headers, golden corpus
 tests/corpus/       golden fixtures (sample.pdf, sample.docx, sample.html, expected.json)
@@ -80,7 +89,10 @@ docs/reference/     vendored Gotenberg 9 OpenAPI, source of truth for the surfac
 
 `router()` → middleware (`observe` headers+log → `timeout` → `auth`) → `handle` → `request::parse` →
 `request::expand_archives` → `Job::apply_file_order` → `download::extend` →
-`AppState.engines.convert` → `output::respond`.
+`AppState.engines.convert(&job, &config, CancellationToken)` → `output::respond`. The token is cancelled
+when the handler future drops (timeout or client disconnect); `Obscura` selects on it and closes the CDP
+connection/context (`Cdp::Drop` spawns best-effort dispose). `convert` render routes hand the raster PDF to
+the same PDF `pipe` executor when `stages` is present.
 
 - To implement an engine, add it to `src/engines/` and dispatch on `job.route.path` in
   `Engines::convert`; nothing else in the request chain changes. Unbuilt engines answer `501`.
@@ -99,9 +111,10 @@ docs/reference/     vendored Gotenberg 9 OpenAPI, source of truth for the surfac
 - Edition 2024, `axum` + `tokio`. Two dependency gotchas: `axum` needs its `multipart` feature, and
   `reqwest` 0.13 uses feature `rustls` (0.12's `rustls-tls` does not exist). `sentry` and
   `sentry-tracing` are real dependencies (DSN from `SENTRY_DSN`/`--sentry-dsn`, never in the repo);
-  `lopdf` is now a real dependency for the partial PDF engine; `chromiumoxide` is still the documented
-  plan in `docs/06` but is **not a dependency yet**. A new dependency gets one line in `docs/06` saying
-  why the existing crates cannot do the job.
+  `lopdf` is the partial PDF engine; `async-tungstenite` + `futures-util` are the raw CDP WebSocket
+  client (**not** `chromiumoxide`, which OOM-killed under this cgroup); `regex` scopes
+  `extraHttpHeaders`; `pulldown-cmark` and `ammonia` implement Markdown. A new dependency gets one line
+  in `docs/06` saying why the existing crates cannot do the job.
 - No `unwrap`/`expect`/`unreachable!`/`panic!` on the request path: every failure is a typed `Error`
   mapped to a status code. Panics are caught by `CatchPanicLayer` and become `500`.
 - CPU-bound work (ZIP, PDF) runs in `spawn_blocking`, never on the async reactor.
@@ -127,8 +140,14 @@ docs/reference/     vendored Gotenberg 9 OpenAPI, source of truth for the surfac
   `Gotenberg-File-Order`, `Gotenberg-File-Order-Applied`, `Gotenberg-Output-Filename`.
 - `/`, `/health` and `/version` stay public when auth is on, and `Gotenberg-Version` is omitted from
   `401`/`404`/`405` in that case. Both are deliberate, not bugs.
-- `/health` reports `pdf` as `lopdf (partial)` and `obscura` as `not-implemented`, and
-  `Gotenberg-Queue-Time` is `0`: keep those truthful, do not make them look ready.
+- `/health` reports `pdf` as `lopdf (partial)`, `obscura` as `obscura` when the binary was found and
+  otherwise `not-implemented` (also when `--renderer none`), and `Gotenberg-Queue-Time` is `0`: keep
+  those truthful, do not make them look ready.
+- Obscura PDFs are raster (no text layer). Unsupported documented fields return typed `501` naming the
+  field: `header.html`/`footer.html`, `preferCssPageSize`, `nativeTaggedPdf`, `nativeBookmarks`,
+  `omitBackground` on `convert`, non-native `emulatedMediaType`, unsupported `emulatedMediaFeatures`.
+  CSS compatibility runs on uploaded HTML/Markdown (not on remote `url` pages); accepted gaps are in
+  `docs/06-rust-stack.md` (verified against Obscura 0.2.9). Renderer absent ⇒ `404` on `/forms/chromium/*`.
 - Page numbering: split is zero-based (`<name>_0.pdf`), render is one-based (`<name>_1.png`).
 - Implemented PDF routes return `200`; unbuilt engines, routes and documented options stay typed
   `501`. The `problem+json` default, upload-order files and no Chromium are the documented
@@ -146,8 +165,11 @@ docs/reference/     vendored Gotenberg 9 OpenAPI, source of truth for the surfac
   bundle). Adding a dependency that pushes the release binary past it is a refusal, not a
   discussion: `office2pdf` is wired in and puts the binary around 93 MB, LibreOffice does not (~500 MB)
   and stays an optional external binary behind `--libreoffice-bin`.
-- A client disconnect cancels the work: kill the renderer subprocess, close the CDP context, delete the
-  temp directory. No orphaned Obscura or `soffice`.
+- A client disconnect cancels the work: close the CDP context/connection, kill `soffice`, delete the
+  temp directory. No orphaned Obscura or `soffice`. Each render request gets its own `BrowserContext`
+  (cookies/cache/`localStorage` isolated); the shared Obscura process is killed on drop.
+- `url` routes accept only `http://`/`https://`; `file://` and other schemes are `400`. Obscura gets
+  `--allow-private-network` only when `--deny-private-ips=false`.
 
 ## Testing
 
@@ -158,7 +180,12 @@ docs/reference/     vendored Gotenberg 9 OpenAPI, source of truth for the surfac
   `CARGO_BIN_EXE_gotenberg-rs`. Keep it fast; it waits on process exit, not on a fixed sleep.
 - `tests/parity.rs` reads the vendored OpenAPI and generates the field/required/unknown-field checks,
   maps every error status code, checks contract headers and runs the golden corpus in `tests/corpus/`
-  (PDF, DOCX, HTML: status, headers, page count).
+  (PDF, DOCX, HTML: status, headers, page count, HTML page `MediaBox` + raster image). The real HTML
+  render runs when `OBSCURA_BIN` or `obscura` on `PATH` is available; without it the test expects the
+  documented `404`.
+- `tests/renderer.rs` covers option validation before startup, fake-renderer queue (`429`), dead-renderer
+  restart once then `503`, cancellation (`Target.disposeBrowserContext` + WS close observed on a fake CDP
+  server), plus real Obscura convert/screenshot/URL/isolation/failOn tests gated on `OBSCURA_BIN`/`PATH`.
 - `fuzz/` holds the `cargo-fuzz` targets (`pages_parse`, `pdf_parse`); `deny.toml` is the cargo-deny
   policy (known transitive ignores carry a reason and expiry).
 - LibreOffice is tested through a fake `soffice` shell script passed with `--libreoffice-bin`

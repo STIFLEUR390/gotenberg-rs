@@ -114,6 +114,20 @@ pub struct Config {
     #[arg(long = "libreoffice-max-queue-size", default_value_t = 0)]
     pub libreoffice_max_queue_size: usize,
 
+    /// HTTP renderer serving `/forms/chromium/*`: `obscura` (the only engine) or `none`.
+    /// `none` makes the render routes answer 404, as a Gotenberg variant without Chromium.
+    #[arg(long = "renderer", default_value = "obscura")]
+    pub renderer: String,
+
+    /// Obscura binary; absent from PATH or `--renderer none` ⇒ `/forms/chromium/*` answers 404.
+    #[arg(long = "renderer-bin")]
+    pub renderer_bin: Option<std::path::PathBuf>,
+
+    /// Concurrent renderer conversions allowed; `0` is unbounded. Past this, a request
+    /// answers 429 immediately instead of waiting.
+    #[arg(long = "renderer-max-queue-size", default_value_t = 0)]
+    pub renderer_max_queue_size: usize,
+
     /// Sentry DSN. Without it, no telemetry leaves the process.
     #[arg(long = "sentry-dsn")]
     pub sentry_dsn: Option<String>,
@@ -197,6 +211,17 @@ impl Config {
                 Error::Config(format!("LIBREOFFICE_MAX_QUEUE_SIZE='{v}' is not a number"))
             })?;
         }
+        if let Some(v) = env("RENDERER")? {
+            self.renderer = v;
+        }
+        if let Some(v) = env("RENDERER_BIN")? {
+            self.renderer_bin = Some(v.into());
+        }
+        if let Some(v) = env("RENDERER_MAX_QUEUE_SIZE")? {
+            self.renderer_max_queue_size = v.parse().map_err(|_| {
+                Error::Config(format!("RENDERER_MAX_QUEUE_SIZE='{v}' is not a number"))
+            })?;
+        }
         if let Some(v) = env("SENTRY_DSN")? {
             self.sentry_dsn = Some(v);
         }
@@ -262,6 +287,12 @@ impl Config {
             return Err(Error::Config(
                 "--api-enable-basic-auth needs --api-basic-auth-username and --api-basic-auth-password".into(),
             ));
+        }
+        if !matches!(self.renderer.as_str(), "obscura" | "none") {
+            return Err(Error::Config(format!(
+                "--renderer must be 'obscura' or 'none', got '{}'",
+                self.renderer
+            )));
         }
         Ok(())
     }
@@ -397,5 +428,16 @@ mod tests {
         assert!(config.is_public_path("/api/health"));
         assert!(config.is_public_path("/api"));
         assert!(!config.is_public_path("/api/forms/pdf/merge"));
+    }
+
+    #[test]
+    fn the_renderer_is_obscura_or_none_only() {
+        let mut config = Config::parse_from(["gotenberg-rs"]);
+        assert_eq!(config.renderer, "obscura");
+        assert!(config.validate().is_ok());
+        config.renderer = "none".into();
+        assert!(config.validate().is_ok());
+        config.renderer = "chrome".into();
+        assert!(config.validate().is_err());
     }
 }

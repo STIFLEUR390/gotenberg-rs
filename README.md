@@ -5,13 +5,14 @@ A document-to-PDF engine written in Rust, with an HTTP API compatible with
 
 One static binary. No Docker required. No Go toolchain. No `chromedp` pin.
 
-> **Status: partial PDF engine, HTTP socle and Office in-process.** The routes, the multipart
-> contract, the error model, authentication, `downloadFrom`, the output rules and the server
+> **Status: partial PDF engine, HTTP socle, Office in-process and Obscura rendering.** The routes, the
+> multipart contract, the error model, authentication, `downloadFrom`, the output rules and the server
 > lifecycle work and are tested. `lopdf` handles a first set of PDF routes (pages, attachments,
-> bookmarks, text extraction); the remaining PDF operations, the Obscura renderer and unimplemented
-> documented options answer `501` with a typed problem document.
-> [`docs/07-parity-and-roadmap.md`](docs/07-parity-and-roadmap.md) is the exact inventory, and the
-> README below only describes what runs today.
+> bookmarks, text extraction); [Obscura](https://github.com/h4ckf0r0day/obscura) 0.2.9 serves
+> `/forms/chromium/{convert,screenshot}/{html,markdown,url}` over raw CDP, with no Chromium. Remaining
+> PDF operations and documented options without an equivalent answer `501` with a typed problem
+> document. [`docs/07-parity-and-roadmap.md`](docs/07-parity-and-roadmap.md) is the exact inventory,
+> and the README below only describes what runs today.
 
 ## What works today
 
@@ -28,13 +29,15 @@ One static binary. No Docker required. No Go toolchain. No `chromedp` pin.
 | Lifecycle | `--api-root-path`, environment overrides flags, SIGTERM/SIGINT drain bounded by `--api-shutdown-timeout` |
 | Telemetry | Sentry (Rustrak) when `SENTRY_DSN` is set: one event per reportable `5xx`, `WARN`/`ERROR` logs, panics — never `4xx`, `501`, bodies or headers |
 | Office | `/forms/libreoffice/convert` uses `soffice` when it is found (`--libreoffice-bin` or `PATH`); otherwise the built-in `office2pdf` engine converts `.docx`/`.xlsx`/`.pptx` in-process. ODF and legacy formats without `soffice` answer `501`, naming LibreOffice |
+| Renderer | `/forms/chromium/{convert,screenshot}/{html,markdown,url}` uses **Obscura only** (`--renderer obscura`, the default; `--renderer none` or a missing binary ⇒ `404`). One `BrowserContext` and one CDP connection per request, disposed on completion/cancel; PDF is raster (no text layer); Markdown templates are restricted to text/comments/`{{ toHTML "file" }}` and sanitized; CSS compatibility pass runs on uploaded HTML/Markdown. Options without an Obscura equivalent answer `501` naming the field. |
 | PDF (partial) | `merge`, `split`, `select`, `delete`, `insert`, `rotate`, `flatten-form`, `attach`, `detach`, `set-bookmarks`, `extract-text`, `extract-attachments`, `metadata`, `set-metadata`, `optimize`, `encrypt`, `decrypt`, `stamp-text`, `stamp-image`, `stamp-pdf`, `pipe` (typed stages, order validation) with `lopdf`; page grammar (`all`, ranges, `odd`/`even`/`last`, `!`, JSON list) |
 | Quality | OpenAPI parity tests, golden corpus (PDF/DOCX/HTML), fuzz targets (`fuzz/`), `cargo deny`, GitHub Actions CI (fmt, clippy, tests, musl x86_64/aarch64, fuzz build) |
-| Queues | per-engine slots (`--libreoffice-max-queue-size`), `429` + `Retry-After: 1` when full, never a silent wait |
+| Queues | per-engine slots (`--renderer-max-queue-size`, `--libreoffice-max-queue-size`), `429` + `Retry-After: 1` when full, never a silent wait |
 | Archives | `archives` ZIPs are expanded under limits: 10 000 entries, ×20 expansion ratio, total ≤ body limit, one level, base names only |
 
-Unimplemented routes and options (`/forms/chromium/*` rendering, the remaining `/forms/pdf/*`
-operations, ODF without `soffice`, documented options not written yet) answer:
+Unimplemented routes and options (the remaining `/forms/pdf/*` operations, ODF without `soffice`,
+documented options not written yet, and Obscura options without an equivalent such as
+`preferCssPageSize`, `nativeTaggedPdf`, `header.html`/`footer.html`) answer:
 
 ```
 HTTP/1.1 501 Not Implemented
@@ -100,6 +103,9 @@ Every flag has an environment twin and **the environment wins over the flag**, a
 | `--download-from-max-redirects` | `DOWNLOAD_FROM_MAX_REDIRECTS` | `0` | redirects followed while downloading |
 | `--libreoffice-bin` | `LIBREOFFICE_BIN` | `soffice` on `PATH` | LibreOffice binary; absent ⇒ `/forms/libreoffice/*` answers `404` |
 | `--libreoffice-max-queue-size` | `LIBREOFFICE_MAX_QUEUE_SIZE` | `0` | concurrent LibreOffice conversions; `0` unbounded, full ⇒ `429` |
+| `--renderer` | `RENDERER` | `obscura` | renderer engine: `obscura` or `none` (`none` ⇒ `/forms/chromium/*` answers `404`) |
+| `--renderer-bin` | `RENDERER_BIN` | `obscura` on `PATH` | Obscura binary; absent ⇒ `/forms/chromium/*` answers `404` |
+| `--renderer-max-queue-size` | `RENDERER_MAX_QUEUE_SIZE` | `0` | concurrent renderer conversions; `0` unbounded, full ⇒ `429` |
 | `--allow-list` | `ALLOW_LIST` | — | `downloadFrom` hosts allowed: `example.com`, `*.example.com` |
 | `--deny-list` | `DENY_LIST` | — | `downloadFrom` hosts always refused |
 | `--sentry-dsn` | `SENTRY_DSN` | — | Sentry/Rustrak DSN; unset ⇒ no telemetry leaves |
@@ -125,12 +131,12 @@ execution path, one process, per-request budgets, real cancellation, and a rende
 | | Gotenberg 9 | gotenberg-rs |
 |---|---|---|
 | PDF engine | `litho` (Go) | `lopdf` (Rust), partial: pages, attachments, bookmarks, text, pipe, metadata, security, stamps, flow — *remaining operations not written yet* |
-| HTML engine | Chromium only, ~300 MB | **Obscura only** (~70 MB): no Chromium binary, flag or fallback, ever — *not written yet* |
-| Office engine | LibreOffice + LibreOfficeKit, always on | `soffice` subprocess, optional, `404` when absent — *not written yet* |
+| HTML engine | Chromium only, ~300 MB | **Obscura 0.2.9 only** (~70 MB): no Chromium binary, flag or fallback, ever; PDF raster, gaps in [`docs/06-rust-stack.md`](docs/06-rust-stack.md) |
+| Office engine | LibreOffice + LibreOfficeKit, always on | `office2pdf` embedded for `.docx`/`.xlsx`/`.pptx`; `soffice` optional for ODF/legacy; `501` naming LibreOffice without it |
 | Binary | Go + external engines | one static musl binary |
 | Errors | `text/plain` | `application/problem+json` + the Gotenberg text in `detail` |
 | File order | alphabetical always | upload order, `Gotenberg-File-Order: alnum` for compatibility |
-| Telemetry | OpenTelemetry push, no `/metrics` | Sentry only (planned, #7) |
+| Telemetry | OpenTelemetry push, no `/metrics` | Sentry only |
 
 ### No Chromium
 
@@ -139,9 +145,11 @@ The renderer is [Obscura](https://github.com/h4ckf0r0day/obscura) and nothing el
 prefix `/forms/chromium/*` stays because it is the contract.
 
 Unsupported CSS is handled one of two ways, never silently: **rewritten** into Obscura's subset when an
-equivalent exists (a compatibility pass runs before printing and is tested HTML in → HTML out), or
-**accepted** and listed in [`docs/06-rust-stack.md`](docs/06-rust-stack.md) with its visible effect. No
-response claims Chromium fidelity.
+equivalent exists (a compatibility pass runs on uploaded HTML/Markdown before printing and is tested HTML
+in → HTML out; remote `url` pages are served as-is), or **accepted** and listed in
+[`docs/06-rust-stack.md`](docs/06-rust-stack.md) with its visible effect measured against Obscura 0.2.9
+(container size queries and variable fonts work; subgrid is partial; `mix-blend-mode` and
+`backdrop-filter` are ignored). No response claims Chromium fidelity.
 
 The 16 targeted improvements and their status are in [`docs/05-improvements.md`](docs/05-improvements.md);
 the defects they answer are in [`docs/04-limits.md`](docs/04-limits.md).
@@ -166,7 +174,11 @@ cargo test                     # unit, HTTP contract, process-level shutdown
 ```
 
 Tests build the router in memory (`tower::oneshot`) and spawn the real binary for the lifecycle checks.
-No test needs an engine.
+Validation, fake-renderer (queue, restart, cancellation), PDF, Office and HTTP tests need no engine.
+The real Obscura render tests (`tests/renderer.rs`, golden `sample.html` in `tests/parity.rs`) run when
+`OBSCURA_BIN` points to a binary or `obscura` is on `PATH`; otherwise they check the documented `404`
+when the renderer is absent. On memory-constrained builders use `CARGO_PROFILE_DEV_DEBUG=0` to keep the
+linker under the cgroup limit.
 
 ## License
 

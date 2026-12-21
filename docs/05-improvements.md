@@ -1,27 +1,27 @@
 # 05 — Améliorations proposées pour gotenberg-rs
 
 Objectif : **même contrat HTTP**, intérieur différent. Chaque amélioration répond à une limite identifiée
-dans `docs/04-limits.md`. La colonne « état » décrit le code au 27/11/2026 (v0.1.0) : ✅ fait et testé,
+dans `docs/04-limits.md`. La colonne « état » décrit le code au 21/12/2026 (v0.1.0) : ✅ fait et testé,
 🟡 partiel, ⬜ planifié. Le détail vérifiable est dans `docs/07-parity-and-roadmap.md`.
 
 | # | Amélioration | Répond à | État v0.1 |
 |---|---|---|---|
 | 1 | Binaire unique statique, sans runtime à GC | limite 2, 14 | ✅ |
-| 2 | Pipeline de stages typé + machine à états | limites 7, 9, 10 | ⬜ |
-| 3 | Budget mémoire/disque **par requête** | limite 2 | 🟡 (corps + fichier) |
-| 4 | File bornée, 429 immédiat + `Retry-After`, temps d'attente exposé | limite 3 | ⬜ (`Gotenberg-Queue-Time: 0`) |
+| 2 | Pipeline de stages typé + machine à états | limites 7, 9, 10 | ✅ |
+| 3 | Budget mémoire/disque **par requête** | limite 2 | 🟡 (corps + fichier + archive ; pas de budget mémoire process) |
+| 4 | File bornée, 429 immédiat + `Retry-After`, temps d'attente exposé | limite 3 | ✅ (`--renderer-max-queue-size`, `--libreoffice-max-queue-size` ; `Gotenberg-Queue-Time: 0`) |
 | 5 | Erreurs structurées (RFC 9457) **et** texte compatible | limite 10 | ✅ |
-| 6 | Annulation coopérative à la déconnexion du client | limite 3 | 🟡 (répertoire temporaire détruit à la fermeture) |
-| 7 | Isolation du renderer par `BrowserContext` | limite 1 | ⬜ |
-| 8 | Sécurité par défaut (SSRF, limites, corps) | limite 12 | 🟡 (`downloadFrom` filtré et épinglé, `file://` refusé, limites ; expansion ZIP à venir) |
-| 9 | Sorties intermédiaires supprimées au fil de l'eau, réponse en flux | limite 2 | 🟡 (fichier unique ou ZIP servi en flux ; pas encore de stages) |
-| 10 | Erreurs et logs vers **Sentry uniquement** (rétention 7 jours), pas de stack métrique | limite 13 | ⬜ |
+| 6 | Annulation coopérative à la déconnexion du client | limite 3 | 🟡 (renderer : `CancellationToken`, page/CDP fermés ; `soffice` tué ; temp supprimé ; stages PDF CPU non interrompus en cours de calcul) |
+| 7 | Isolation du renderer par `BrowserContext` | limite 1 | ✅ (un contexte + une connexion CDP par requête, libérés au `Drop` ; redémarrage unique puis `503`) |
+| 8 | Sécurité par défaut (SSRF, limites, corps) | limite 12 | ✅ (`downloadFrom` filtré/épinglé, `file://` refusé, limites, archives bornées ; `--allow-private-network` seulement si `--deny-private-ips=false`) |
+| 9 | Sorties intermédiaires supprimées au fil de l'eau, réponse en flux | limite 2 | 🟡 (fichier unique ou ZIP servi en flux ; stages conservent leurs intermédiaires dans le temp de requête) |
+| 10 | Erreurs et logs vers **Sentry uniquement** (rétention 7 jours), pas de stack métrique | limite 13 | ✅ |
 | 11 | Ordre des fichiers explicite (`upload` par défaut) | limite 6 | ✅ |
 | 12 | Cache optionnel par empreinte des entrées | limite 4 | ⬜ |
-| 13 | Test de parité généré depuis l'OpenAPI | limite 15 | 🟡 (table des champs générée et testée ; lecture du YAML en CI à venir) |
-| 14 | Moteur PDF 100 % Rust, fuzzé | limite 9 | ⬜ |
+| 13 | Test de parité généré depuis l'OpenAPI | limite 15 | ✅ |
+| 14 | Moteur PDF 100 % Rust, fuzzé | limite 9 | ✅ |
 | 15 | Déploiement sans Docker obligatoire | limite 14 | ✅ |
-| 16 | Rendu HTML/URL par **Obscura** seul (70 Mo, 30 Mo RAM), sans Chromium | limite 14 | ⬜ |
+| 16 | Rendu HTML/URL par **Obscura** seul (70 Mo, 30 Mo RAM), sans Chromium | limite 14 | ✅ (PDF raster, écarts dans `docs/06-rust-stack.md`) |
 
 ## 1. Un binaire, zéro runtime
 
@@ -107,11 +107,14 @@ partagé rend l'annulation partielle quand un autre client partageait le navigat
 
 ## 7. Isolation du renderer
 
-- Un `BrowserContext` par requête : cookies, cache, permissions et `localStorage` jetés à la fin.
-- Un seul processus Obscura chaud par worker (démarrage instantané), mais contextes étanches.
-- `--renderer-max-contexts` par processus ; au-delà, un second processus Obscura est lancé, jamais un 503
-  global.
-- Blocage des schémas non `http(s)` et des hôtes privés **par défaut** (voir #8).
+- Un `BrowserContext` et une connexion CDP par requête : cookies, cache, permissions et `localStorage`
+  sont jetés à la fin, y compris par le `Drop` de la session si la requête est annulée.
+- Un seul processus Obscura chaud (démarrage à la première requête), avec certes contextes étanches ;
+  un processus mort est redémarré une fois, puis la requête répond `503`.
+- Pas de `--renderer-max-contexts` en v0.1 : la borne est `--renderer-max-queue-size` (`0` = non borné,
+  pleine ⇒ `429` + `Retry-After: 1`).
+- Blocage des schémas non `http(s)` (validation explicite) et des hôtes privés **par défaut** :
+  Obscura ne reçoit `--allow-private-network` que si `--deny-private-ips=false` (voir #8).
 
 ## 8. Sécurité par défaut
 
@@ -213,10 +216,13 @@ Ce qui est perdu : le CSS de longue traîne et le rendu des polices de la platef
 Chromium. La règle est explicite (voir `docs/06-rust-stack.md`) :
 
 1. **réécrire** ce qui a un équivalent dans le sous-ensemble d'Obscura (propriétés préfixées, `float`/`flex`
-   anciens, unités exotiques, `@page` partiels) via une feuille de compatibilité appliquée avant impression ;
-2. **assumer** ce qui n'a pas d'équivalent (grilles CSS les plus récentes, `container queries`, certaines
-   polices variables) : l'écart est listé dans `docs/06-rust-stack.md`, le rendu n'est pas présenté comme
-   fidèle à Chromium, et aucun statut ne prétend le contraire.
+   anciens, unités absolues et viewport dynamiques, `@page` partiels, `clip: rect(...)`) via une feuille de
+   compatibilité appliquée avant impression au HTML/Markdown téléversé ;
+2. **assumer** ce qui n'a pas d'équivalent, après vérification contre **Obscura 0.2.9** : `mix-blend-mode` et
+   `backdrop-filter` ignorés, `subgrid` limité aux colonnes pleine largeur, requêtes de conteneur `style(...)`
+   ignorées ; les polices variables, `@container` de taille et `@font-face` distant fonctionnent (repli sur la
+   pile `font-family` si la police échoue). Le tableau complet est dans `docs/06-rust-stack.md` ; le rendu
+   n'est pas présenté comme fidèle à Chromium, et aucun statut ne prétend le contraire.
 
 Pour les documents générés (Markdown, gabarits Typst/HTML contrôlés par l'application), cette différence est
 sans conséquence : le contenu est maîtrisé. Pour une page web arbitraire, le contrat reste le même (mêmes

@@ -19,6 +19,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use tokio_util::sync::CancellationToken;
 use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::{config::Config, engines::Engines, error};
@@ -112,7 +113,9 @@ async fn run(
     request::expand_archives(&mut job, &state.config).await?;
     let applied_order = job.apply_file_order(order.as_deref());
     let job = download::extend(job, &state.config).await?;
-    let outputs = state.engines.convert(&job, &state.config).await?;
+    let cancel = CancellationToken::new();
+    let _cancel_on_drop = CancelOnDrop(cancel.clone());
+    let outputs = state.engines.convert(&job, &state.config, cancel).await?;
 
     let temp = job.temp.clone();
     let mut response = output::respond(outputs, requested_name.as_deref(), temp).await?;
@@ -153,6 +156,15 @@ async fn fallback_method_not_allowed(
             .insert(header::ALLOW, HeaderValue::from_static(allowed));
     }
     response
+}
+
+/// Dropping the handler future (client disconnect, `--api-timeout`) cancels in-flight work.
+struct CancelOnDrop(CancellationToken);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
 }
 
 /// A panic on the request path is a 500, never a dropped connection.

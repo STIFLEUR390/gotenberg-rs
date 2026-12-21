@@ -1,7 +1,10 @@
 {
   "sample.pdf": {
     "route": "/forms/pdf/rotate",
-    "fields": {"angle": "90", "pages": "1"},
+    "fields": {
+      "angle": "90",
+      "pages": "1"
+    },
     "status": 200,
     "content_type": "application/pdf",
     "filename": "sample.pdf",
@@ -18,9 +21,33 @@
   "sample.html": {
     "route": "/forms/chromium/convert/html",
     "fields": {},
-    "status": 501,
-    "content_type": "application/problem+json",
-    "filename": null,
-    "pages": null
+    "status": 200,
+    "content_type": "application/pdf",
+    "filename": ".pdf",
+    "pages": 1,
+    "requires_renderer": true,
+    "page_bbox": [
+      0.0,
+      0.0,
+      612.0,
+      792.0
+    ],
+    "has_image": true
+  },
+  "sample-styled.html": {
+    "route": "/forms/chromium/convert/html",
+    "fields": {},
+    "status": 200,
+    "content_type": "application/pdf",
+    "filename": ".pdf",
+    "pages": 1,
+    "requires_renderer": true,
+    "page_bbox": [
+      0.0,
+      0.0,
+      612.0,
+      792.0
+    ],
+    "has_image": true
   }
 }

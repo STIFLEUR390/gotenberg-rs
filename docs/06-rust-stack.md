@@ -38,56 +38,74 @@ C'est le poste le plus lourd de Gotenberg. Ici, **un seul moteur de navigateur**
 
 | Moteur | Taille | RAM | Démarrage | Usage |
 |---|---|---|---|---|
-| [`obscura`](https://github.com/h4ckf0r0day/obscura) `0.2.7` (**le seul**) | ~70 Mo | ~30 Mo | instantané | HTML/URL, Markdown, screenshots |
-| [`typst`](https://crates.io/crates/typst) `0.15.1` (option, sans navigateur) | ~30 Mo | ~40 Mo | instantané | Markdown et gabarits natifs, pagination déterministe |
+| [`obscura`](https://github.com/h4ckf0r0day/obscura) `0.2.9` (**le seul**, épinglé) | ~70 Mo | ~30 Mo | instantané | HTML/URL, Markdown, screenshots |
 
 Chromium n'est pas une option : il n'est ni embarqué, ni lancé, ni téléchargé, et aucun flag ne le
 sélectionne. Les routes gardent leur préfixe Gotenberg (`/forms/chromium/*`) parce que c'est le contrat.
+`--renderer none` ou l'absence du binaire Obscura (`--renderer-bin`/`RENDERER_BIN`, sinon `obscura` sur
+`PATH`) fait répondre `404` aux six routes de rendu, comme une variante d'image Gotenberg sans moteur.
 
 ```rust
-#[async_trait]
-pub trait HtmlRenderer: Send + Sync {
-    async fn render(&self, job: RenderJob, cancel: CancellationToken) -> Result<Output>;
-    fn capabilities(&self) -> Caps;   // printToPDF? headers/footers? screenshots?
+pub trait HtmlRenderer: Debug + Send + Sync {
     fn name(&self) -> &'static str;
+    fn capabilities(&self) -> RenderCapabilities;
+    fn render<'a>(&'a self, job: &'a Job, config: &'a Config, cancel: CancellationToken)
+        -> Pin<Box<dyn Future<Output = Result<Vec<Output>, Error>> + Send + 'a>>;
 }
 ```
 
-Obscura parle **CDP**, le protocole de Chrome : `chromiumoxide` sert de client, et c'est le seul moteur
-lancé (`obscura serve --port 0` puis lecture du port dans `--ready-file`). Le nom de la crate ne doit pas
-tromper : aucun Chromium n'est installé ni démarré.
+Obscura parle **CDP** ; le client est écrit directement au-dessus de WebSocket
+(`async-tungstenite` 0.32.1 + `futures-util`), pas avec `chromiumoxide` : `chromiumoxide_cdp` 0.9.1 se
+faisait tuer par l'OOM sous la limite mémoire de cet environnement, et le protocole utilisé tient en
+une poignée de méthodes (contexte, cible, `Page.printToPDF`, `Page.captureScreenshot`,
+`Runtime.evaluate`, `Fetch`). Un processus `obscura serve --port 0 --ready-file <chemin> --quiet`
+est lancé à la première requête ; `--allow-private-network` n'est ajouté que si `--deny-private-ips=false`.
+Chaque requête ouvre sa propre connexion WebSocket, crée un `BrowserContext` et une cible, puis les
+libère à la fin ou au `Drop` (annulation, timeout, déconnexion). Un processus mort est redémarré une fois,
+puis la requête répond `503`.
 
-`chromiumoxide` `0.9.1` : lancement du navigateur, `Target.createBrowserContext`, `Page.navigate`,
-`Page.printToPDF`, `Page.captureScreenshot`, `Runtime.evaluate`.
+### Ce qu'Obscura 0.2.9 rend réellement
 
-Alternatives écartées : **Chromium lui-même**, par décision produit (300+ Mo de binaire, 200+ Mo de RAM par
-navigateur, ~2 s de démarrage, et un comportement qui casse à chaque version — voir `docs/04-limits.md` §11) ;
-[`headless_chrome`](https://crates.io/crates/headless_chrome) `1.0.22` (synchrone, bloquant, pas de contexte
-isolé) ; `wkhtmltopdf` (Qt4, abandonné).
+Le PDF produit par `Page.printToPDF` est **raster** (pages JPEG, sans couche de texte ni structure) ;
+la taille et les marges sont respectées (`MediaBox` Letter/A4…), `singlePage`, `nativePages`,
+`scale`, `landscape`, `printBackground`, `paperSize`/`paperWidth`/`paperHeight` et les marges
+fonctionnent. Ce qui n'a pas d'équivalent est refusé en `501` typé nommant le champ : `header.html` /
+`footer.html`, `preferCssPageSize`, `nativeTaggedPdf`, `nativeBookmarks`, `omitBackground` en PDF, et
+`emulatedMediaType` quand il diffère du média natif de la route (impression pour PDF, écran pour les
+captures). `emulatedMediaFeatures` accepte les axes qu'Obscura applique
+(`prefers-color-scheme`, `prefers-reduced-motion`).
+
+Les captures (`screenshot/*`) acceptent `width`, `height`, `clip`, `selector`, `format`
+(`png`/`jpeg`/`webp`), `quality`, `optimizeForSpeed`, `deviceScaleFactor` et `omitBackground` ; le
+fichier produit est servi comme un PDF (une image, nom aléatoire, `Content-Disposition`).
 
 ### Styles qu'Obscura ne rend pas
 
 Deux réponses, jamais une troisième :
 
-1. **Réécriture** — une passe de compatibilité transforme ce qui a un équivalent dans le sous-ensemble
-   d'Obscura avant impression : anciennes syntaxes `flex`/`float`, propriétés préfixées, unités exotiques,
-   `@page` partiel, `clip` hérité. La transformation est testée (HTML d'entrée → HTML réécrit) et ne change
-   jamais la sémantique du document, seulement sa forme.
-2. **Écart assumé** — ce qui n'a pas d'équivalent est listé ci-dessous, avec l'effet visible. Le rendu n'est
-   pas présenté comme fidèle à Chromium, et aucun statut ne prétend le contraire.
+1. **Réécriture** — une passe de compatibilité (`src/engines/css.rs`) transforme ce qui a un équivalent
+   dans le sous-ensemble d'Obscura **avant impression** : syntaxes flex héritées (`display:-webkit-box`,
+   `-webkit-box-*`), `float: inline-start|inline-end`, propriétés préfixées (`-webkit-*`, `-moz-*`, …),
+   unités absolues (`in`, `cm`, `mm`, `q`, `pc`) et unités viewport dynamiques (`dvh`/`svh`/`lvh` → `vh`,
+   `dvw`…), `@page` partiel (ses marges deviennent une règle `@media print` sur `body`), `clip: rect(...)`
+   (réécrit en `clip-path: polygon(...)`). La passe s'applique au HTML/Markdown téléversé, pas au document
+   distant d'une route `url` (servi tel quel par Obscura). Elle est testée en unité (HTML d'entrée → HTML
+   réécrit) et par un rendu réel.
+2. **Écart assumé** — ce qui n'a pas d'équivalent est listé ci-dessous avec l'effet visible, mesuré contre
+   **Obscura 0.2.9**. Le rendu n'est pas présenté comme fidèle à Chromium, et aucun statut ne prétend le
+   contraire.
 
-| Construct (à confirmer) | Effet attendu dans le PDF | Réponse |
+| Construct | Comportement mesuré dans Obscura 0.2.9 | Effet visible / réponse |
 |---|---|---|
-| `container` queries | média/`@container` ignorés, styles de base appliqués | assumé |
-| sous-grilles `subgrid` | alignement partiel sur la grille parente | assumé |
-| polices variables (axes intermédiaires) | instance par défaut utilisée | assumé |
-| `@font-face` distant non accessible | repli sur la pile `font-family` | assumé |
-| `mix-blend-mode`, `backdrop-filter` | ignorés, opacité conservée | assumé |
+| `container queries` | les requêtes de taille (`@container (min-width: …)` avec `container-type: inline-size`, nommées ou non) sont appliquées ; les requêtes de style `style(...)` sont ignorées | styles de base conservés pour `style(...)` ; pas de réécriture |
+| `subgrid` | sous-ensemble supporté : `grid-template-columns: subgrid` sur une grille parente pleine largeur ; les lignes `subgrid` et les sous-grilles partielles retombent sur une grille normale | alignement des lignes/colonnes partiel ; colonnes désalignées dans les cas non supportés |
+| polices variables | `font-variation-settings` multi-axes, `font-optical-sizing` et les plages de graisse `@font-face` sont prises en charge (fixtures amont `variable_font_*`) | pas d'écart connu sur les axes TTF/OTF ; graisse synthétique sinon |
+| `@font-face` distant | la police est chargée par le client HTTP de la page ; un échec (hors ligne, domaine bloqué par `--deny-private-ips`) ne remplace pas silencieusement | repli visible sur la pile `font-family` suivante |
+| `mix-blend-mode`, `backdrop-filter` | reconnus par le parseur mais non peints : pas de fusion ni de flou d'arrière-plan (vérifié : `multiply` rouge sur cyan reste rouge, pas noir) | élément peint en `source-over` normal ; opacité conservée ; pas de réécriture possible |
 
-Ce tableau est l'état **attendu**, pas mesuré : chaque ligne est vérifiée contre la version d'Obscura épinglée
-au moment de l'intégration du renderer (Kanéo #10 / #43), et corrigée si le moteur fait mieux ou autre chose.
-Une montée de version du moteur relit le tableau ; un test de corpus golden (`tests/corpus/`) vérifie page
-count et boîte de texte des documents de référence.
+Un test de corpus golden (`tests/parity.rs`, activé quand `OBSCURA_BIN` ou `obscura` sur `PATH`) vérifie le
+nombre de pages, le `MediaBox` et la présence de l'image raster de `tests/corpus/sample.html` et `sample-styled.html`. Une montée de
+version d'Obscura relit ce tableau et le corpus.
 
 ## Conversion bureautique
 
@@ -165,6 +183,9 @@ Le HTML produit est **assaini** avant impression :
 | [`zip`](https://crates.io/crates/zip) | `9.8.2` | ZIP de sortie (split, render, extract-*, plusieurs fichiers) et lecture des `archives`. |
 | [`tempfile`](https://crates.io/crates/tempfile) | `3.27.0` | spool disque par requête, supprimé par `Drop`. |
 | [`tokio-util`](https://crates.io/crates/tokio-util) | `0.7.20` | `CancellationToken`, `ReaderStream` (corps de réponse en flux). |
+| [`async-tungstenite`](https://crates.io/crates/async-tungstenite) | `0.32.1` | client CDP WebSocket brut vers Obscura, sans codegen `chromiumoxide`. |
+| [`futures-util`](https://crates.io/crates/futures-util) | `0.3.34` | flux WebSocket (`StreamExt`) et `Sink::send`. |
+| [`regex`](https://crates.io/crates/regex) | `1.13.2` | portée `;scope=<regex>` des `extraHttpHeaders` (déjà transitive via Obscura/CI). |
 | [`bytes`](https://crates.io/crates/bytes) | `1` | buffers sans copie. |
 
 ## Téléchargements (`downloadFrom`) et webhooks

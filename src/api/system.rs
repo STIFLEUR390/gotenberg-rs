@@ -27,7 +27,7 @@ pub async fn health(State(state): State<Arc<AppState>>) -> Response {
         "details": {
             "version": crate::config::Config::version(),
             "engines": {
-                "obscura": engine_status(),
+                "obscura": state.engines.renderer_status(),
                 "libreoffice": state.engines.office_status(),
                 "pdf": crate::engines::pdf::STATUS,
             },
@@ -35,12 +35,6 @@ pub async fn health(State(state): State<Arc<AppState>>) -> Response {
         }
     }))
     .into_response()
-}
-
-fn engine_status() -> &'static str {
-    // No engine is built into this binary yet: the conversion routes answer 501. Reporting
-    // them as "up" here would be the kind of lie `docs/05` exists to avoid.
-    "not-implemented"
 }
 
 pub async fn version() -> Response {
@@ -62,7 +56,7 @@ pub async fn debug(State(state): State<Arc<AppState>>) -> Result<Json<serde_json
         "version": crate::config::Config::version(),
         "modules": ["api"],
         "engines": {
-            "obscura": engine_status(),
+            "obscura": state.engines.renderer_status(),
             "libreoffice": state.engines.office_status(),
             "pdf": crate::engines::pdf::STATUS,
         },
@@ -79,6 +73,9 @@ pub async fn debug(State(state): State<Arc<AppState>>) -> Result<Json<serde_json
             "apiBearerAuth": config.api_bearer_token.is_some(),
             "denyPrivateIps": config.deny_private_ips,
             "downloadFromMaxRedirects": config.download_from_max_redirects,
+            "renderer": config.renderer,
+            "rendererBin": config.renderer_bin.as_ref().map(|path| path.display().to_string()),
+            "rendererMaxQueueSize": config.renderer_max_queue_size,
         }
     })))
 }

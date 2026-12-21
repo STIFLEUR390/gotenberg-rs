@@ -43,17 +43,26 @@ Champs principaux des routes `convert` : `url` **ou** `files` (dont un `index.ht
 `cookies` (JSON), `userAgent`, `emulatedMediaType` (`screen`/`print`), `emulatedMediaFeatures` (JSON),
 `failOnHttpStatusCodes` (JSON, défaut **`[499,599]`**), `failOnResourceHttpStatusCodes`,
 `ignoreResourceHttpStatusDomains`, `failOnResourceLoadingFailed`, `failOnConsoleExceptions`,
-`failOnConsoleMessageTypes`, `skipNetworkIdleEvent` / `skipNetworkAlmostIdleEvent` (par défaut, Gotenberg
-**attend** `networkIdle`).
+`failOnConsoleMessageTypes`, `skipNetworkIdleEvent` / `skipNetworkAlmostIdleEvent` (booléens, défaut
+`true` d'après l'OpenAPI : n'attend pas `networkIdle` ; `false` attend).
 
-Screenshots : `width` (défaut **800**), `height` (**600**), `clip`, `selector`, `format`
-(`png`/`jpeg`/`webp`, défaut `png`), `quality` (1–100, défaut 100), `optimizeForSpeed`,
-`deviceScaleFactor` (défaut 1.0).
+Screenshots : `width` (défaut **800**), `height` (**600**), `clip` (défaut `false` : page entière ; `true` :
+viewport seul), `selector` (premier élément visible, prioritaire sur `clip`), `format`
+(`png`/`jpeg`/`webp`, défaut `png`), `quality` (1–100, défaut 100, validé pour tous les formats, appliqué
+au JPEG), `optimizeForSpeed`, `deviceScaleFactor` (défaut 1.0).
 
 Markdown : le template `index.html` n'accepte que du texte, des commentaires et des actions
 `{{ toHTML "<fichier>" }}` ; le HTML produit est assaini avant impression.
 
 Tout champ inconnu renvoie **400** (pas d'ignorance silencieuse).
+
+Limites connues avec Obscura 0.2.9 (réponses `501` typées, jamais d'option ignorée) : `header.html` /
+`footer.html`, `preferCssPageSize`, `nativeTaggedPdf`, `nativeBookmarks`, `omitBackground` sur les routes
+`convert`, `emulatedMediaType` différent du média natif de la route (PDF = impression, capture = écran), et
+les `emulatedMediaFeatures` hors `prefers-color-scheme` / `prefers-reduced-motion`. Le PDF rendu est raster
+(pages JPEG, sans couche de texte) ; la passe CSS de compatibilité s'applique aux fichiers HTML/Markdown
+téléversés, pas au document distant d'une route `url` (voir `docs/06-rust-stack.md`). Les routes `convert`
+acceptent `stages` (pipeline PDF appliqué au PDF rendu) ; les routes `screenshot` ne l'acceptent pas.
 
 ### LibreOffice
 
@@ -219,9 +228,10 @@ Cette référence décrit le contrat Gotenberg 9, qui reste la cible. L'impléme
 |---|---|
 | Corps d'erreur | `application/problem+json` (RFC 9457) par défaut, avec le texte Gotenberg exact dans `detail` ; `Accept: text/plain` renvoie ce texte seul |
 | Moteur non écrit | `501 Not Implemented`, document typé nommant la route ; aucune conversion n'est tentée et rien ne renvoie `200` |
+| Moteur de rendu | Obscura 0.2.9 uniquement (`--renderer obscura`), aucun Chromium ; `--renderer none` ou binaire absent ⇒ `404` sur `/forms/chromium/*` ; PDF raster sans couche de texte ; options sans équivalent ⇒ `501` nommant le champ (`docs/06-rust-stack.md`) |
 | PDF partiel | `merge`, `split`, `select`, `delete`, `insert`, `rotate`, `flatten-form`, `attach`, `detach`, `set-bookmarks`, `extract-text`, `extract-attachments`, `metadata`, `set-metadata`, `optimize`, `encrypt`, `decrypt`, `stamp-text`, `stamp-image`, `stamp-pdf`, `pipe` (stages typés, ordre validé) fonctionnent ; les autres opérations PDF, `format=markdown`, `fileBookmarks`, `dedup`/`recompressImages`/`subsetFonts` et les options non écrites répondent `501` nommant le champ/la route |
 | Ordre des fichiers | ordre d'upload par défaut ; `Gotenberg-File-Order: alnum` pour l'ordre Gotenberg ; `Gotenberg-File-Order-Applied` dit lequel a servi |
 | `downloadFrom` | `http`/`https` uniquement, adresses privées refusées par défaut (`--deny-private-ips=false` pour l'ancien comportement) |
 | Limites | corps 50 MB, fichier 25 MB par défaut (`--api-body-limit`, `--api-max-file-size`) |
-| Chromium | jamais lancé ni fourni ; les routes `/forms/chromium/*` gardent leur nom (contrat) et sont servies par Obscura, sans flag `--chromium-*` |
+| Chromium | jamais lancé ni fourni ; les routes `/forms/chromium/*` gardent leur nom (contrat) et sont servies par Obscura, sans flag `--chromium-*` ; CSS réécrit localement ou écarts documentés |
 | Office | `soffice` prioritaire s'il est fourni ; sinon `office2pdf` embarqué pour docx/xlsx/pptx ; ODF et formats hérités sans `soffice` ⇒ `501` nommant LibreOffice |

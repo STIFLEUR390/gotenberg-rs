@@ -53,6 +53,10 @@ pub enum Error {
     #[error("{0}")]
     Timeout(String),
 
+    /// The renderer is unreachable even after a restart, or its process crashed mid-request.
+    #[error("{0}")]
+    Unavailable(String),
+
     /// The route exists but its engine is not built yet. Never a silent degradation.
     #[error("{0}")]
     Unimplemented(String),
@@ -75,7 +79,7 @@ impl Error {
             Error::TooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             Error::UnsupportedMediaType(_) => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Error::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
-            Error::Timeout(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Error::Timeout(_) | Error::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             Error::Unimplemented(_) => StatusCode::NOT_IMPLEMENTED,
         }
     }
@@ -94,6 +98,7 @@ impl Error {
             Error::UnsupportedMediaType(_) => "unsupported-media-type",
             Error::Unprocessable(_) => "unprocessable",
             Error::Timeout(_) => "timeout",
+            Error::Unavailable(_) => "unavailable",
             Error::Unimplemented(_) => "unimplemented",
             Error::Internal(_) => "internal",
         }
@@ -113,6 +118,7 @@ impl Error {
             Error::UnsupportedMediaType(_) => "Unsupported media type",
             Error::Unprocessable(_) => "Unprocessable request",
             Error::Timeout(_) => "Request timeout",
+            Error::Unavailable(_) => "Service unavailable",
             Error::Unimplemented(_) => "Not implemented",
             Error::Internal(_) => "Internal error",
         }
@@ -132,6 +138,7 @@ impl Error {
             | Error::UnsupportedMediaType(m)
             | Error::Unprocessable(m)
             | Error::Timeout(m)
+            | Error::Unavailable(m)
             | Error::Unimplemented(m)
             | Error::Internal(m) => m.clone(),
         }
