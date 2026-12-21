@@ -14,8 +14,8 @@ aujourd'hui, pas ce qu'il fera. Toute ligne « fait » est couverte par un test 
 | Limites corps / fichier / champ texte → `413` nommant la limite | fait | `tests/http.rs` |
 | Erreurs `application/problem+json` (RFC 9457), texte Gotenberg dans `detail` | fait | `src/error.rs` |
 | `Accept: text/plain` → corps texte exact de Gotenberg | fait | `tests/http.rs` |
-| `Gotenberg-Output-Filename` (assaini, extension ajoutée) et sorties fichier/ZIP | fait, testé unitairement ; branché mais inatteignable tant qu'aucun moteur ne produit de fichier | `src/api/output.rs` |
-| `Content-Disposition` avec `filename` et `filename*=UTF-8''…` | fait, idem | `src/api/output.rs` |
+| `Gotenberg-Output-Filename` (assaini, extension ajoutée) et sorties fichier/ZIP | fait | `src/api/output.rs`, `tests/engines.rs`, `tests/pdf.rs` |
+| `Content-Disposition` avec `filename` et `filename*=UTF-8''…` | fait | `src/api/output.rs`, `tests/pdf.rs` |
 | `downloadFrom` : URL seule ou liste JSON, en-têtes par entrée, échec → `400` | fait | `tests/http.rs`, `src/api/download.rs` |
 | `downloadFrom` : filtrage des adresses privées/bouclage/link-local + épinglage DNS | fait | `tests/http.rs` |
 | `Gotenberg-Trace` (écho ou UUID), `Gotenberg-Version`, `Gotenberg-Queue-Time` | fait | `tests/http.rs` |
@@ -29,6 +29,9 @@ aujourd'hui, pas ce qu'il fera. Toute ligne « fait » est couverte par un test 
 | Office in-process : `office2pdf` pour docx/xlsx/pptx, toujours embarqué | fait | `tests/engines.rs`, `src/engines/office.rs` |
 | LibreOffice optionnel : détection, sous-processus prioritaire, profil jetable, timeout, kill | fait | `tests/engines.rs`, `src/engines/libreoffice.rs` |
 | Champs LibreOffice documentés non implémentés → `501` nommant le champ | fait | `tests/engines.rs` |
+| PDF : grammaire `pages` (`all`, plages, `odd`/`even`/`last`, `!`, liste JSON), erreurs `nativePagesSyntaxError` / `exceedsPageCount` | fait | `src/engines/pdf/pages.rs` |
+| PDF structurel : `merge`, `split`, `select`, `delete`, `rotate`, `flatten-form` | fait | `src/engines/pdf.rs`, `tests/pdf.rs` |
+| PDF fichiers : `attach` (nom, MIME, `AFRelationship`), `set-bookmarks`, `extract-text`, `extract-attachments` | fait | `src/engines/pdf.rs`, `tests/pdf.rs` |
 | File bornée par moteur, `429` + `Retry-After: 1` | fait | `src/api/queue.rs`, `tests/engines.rs` |
 | Expansion des `archives` : ratio 20, 10 000 entrées, taille totale, un niveau, chemins réduits | fait | `src/api/request.rs`, `tests/engines.rs` |
 | Allow-list / deny-list des hôtes sortants | fait | `src/config.rs`, `tests/engines.rs` |
@@ -38,12 +41,12 @@ aujourd'hui, pas ce qu'il fera. Toute ligne « fait » est couverte par un test 
 
 ## Ce qui répond `501` aujourd'hui
 
-Les routes PDF et de rendu, plus les options LibreOffice que seul le moteur PDF saura traduire en
-stages :
+Les routes de rendu, les opérations PDF qui ne sont pas encore écrites, les options PDF ou LibreOffice
+documentées mais non implémentées (par exemple `fileBookmarks`, `format=markdown`) :
 
 | Parent Kanéo | Ce qui manque |
 |---|---|
-| #9 Moteur PDF `lopdf` | les 24 stages, la machine à états, `pipe`, les options LibreOffice `native*` et le stage `merge` |
+| #9 Moteur PDF `lopdf` | les opérations PDF restantes (`pipe`, stamps, métadonnées, sécurité, formulaires…), la machine à états, `fileBookmarks` et les options LibreOffice `native*` ; les sous-tâches #20 à #22 sont faites |
 | #5 Office | ODF et formats hérités (`.odt`, `.doc`, `.xls`, `.ppt`) : nécessitent `soffice` fourni par l'exploitant |
 | #10 Renderer HTML/URL | Obscura (seul moteur, pas de Chromium), `convert/*`, `screenshot/*` |
 | #8 Qualité | tests de parité générés depuis l'OpenAPI, corpus golden, `cargo fuzz`, CI complète |
@@ -57,6 +60,7 @@ qu'aucune conversion n'a été tentée. Rien ne renvoie `200` pour un travail no
 |---|---|---|
 | Corps d'erreur | `text/plain` | `application/problem+json` par défaut, `text/plain` si `Accept: text/plain` |
 | Moteur absent | `404` (variante d'image) | `501` explicite tant que le moteur n'est pas écrit |
+| PDF partiel | toutes les opérations | `lopdf` couvre pages, attachments, bookmarks et extraction de texte ; le reste répond `501`, les signatures sont refusées sans `dropSignatures` |
 | Ordre des fichiers | alphanumérique toujours | ordre d'upload, `alnum` sur demande, valeur appliquée renvoyée |
 | `--deny-private-ips` | `false` | `true` |
 | Limites corps / fichier | aucune par défaut | 50 MB / 25 MB, surchargeables |

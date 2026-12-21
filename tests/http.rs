@@ -174,7 +174,7 @@ async fn debug_is_404_until_enabled() {
     .await;
     assert_eq!(status, StatusCode::OK);
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(json["engines"]["pdf"], "not-implemented");
+    assert_eq!(json["engines"]["pdf"], "lopdf (partial)");
 }
 
 #[tokio::test]
@@ -258,7 +258,7 @@ async fn a_body_over_the_limit_is_413() {
 async fn a_valid_request_reaches_the_unbuilt_engine_and_says_so() {
     let (status, headers, body) = send(
         app(&[]),
-        post("/forms/pdf/merge", &[file("files", "a.pdf", "%PDF-1.7")]),
+        post("/forms/pdf/optimize", &[file("files", "a.pdf", "%PDF-1.7")]),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
@@ -278,7 +278,7 @@ async fn accept_text_plain_returns_the_gotenberg_text_alone() {
         .body(Body::from(body))
         .unwrap();
     let (status, headers, body) = send(app(&[]), request).await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(
         headers[header::CONTENT_TYPE]
             .to_str()
@@ -337,7 +337,7 @@ async fn basic_auth_protects_the_form_routes_but_not_the_probes() {
     let (status, _, _) = send(app(&args), request).await;
     assert_eq!(
         status,
-        StatusCode::NOT_IMPLEMENTED,
+        StatusCode::BAD_REQUEST,
         "the credentials are accepted"
     );
 
@@ -365,7 +365,7 @@ async fn a_bearer_token_is_accepted() {
         .body(Body::from(body))
         .unwrap();
     let (status, _, _) = send(app(&args), request).await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
@@ -413,9 +413,10 @@ async fn download_from_fetches_before_the_engine_runs() {
     .await;
     assert_eq!(
         status,
-        StatusCode::NOT_IMPLEMENTED,
+        StatusCode::BAD_REQUEST,
         "the download succeeded: {body}"
     );
+    assert!(body.contains("not a readable PDF"), "{body}");
 
     let json = format!(r#"["http://{address}/gone"]"#);
     let (status, _, body) = send(
@@ -460,7 +461,7 @@ async fn duplicate_upload_names_are_suffixed_not_overwritten() {
     let (status, _, body) = send(
         app(&[]),
         post(
-            "/forms/pdf/merge",
+            "/forms/pdf/optimize",
             &[
                 file("files", "a.pdf", "%PDF"),
                 file("files", "a.pdf", "%PDF"),

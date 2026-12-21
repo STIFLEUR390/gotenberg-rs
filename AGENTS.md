@@ -9,9 +9,11 @@ Instructions for coding agents working in this repository. Loaded from the works
 Drop-in means routes, form field names, headers and error text keep working for existing clients.
 
 Status (v0.1.0): the HTTP surface and its socle work — multipart contract, error model, auth,
-`downloadFrom`, output naming, CLI/env, graceful shutdown. **No engine exists**: every conversion
-answers `501` with a typed problem document. `docs/07-parity-and-roadmap.md` is the per-line
-inventory, each line naming the test that proves it.
+`downloadFrom`, output naming, CLI/env, graceful shutdown. Office converts in-process (`office2pdf`)
+or through optional `soffice`; the `lopdf` PDF engine covers a first set of routes (pages,
+attachments, bookmarks, text extraction). The renderer and remaining PDF routes/options answer `501`
+with a typed problem document. `docs/07-parity-and-roadmap.md` is the per-line inventory, each line
+naming the test that proves it.
 
 ## Honesty rule (hard)
 
@@ -54,7 +56,10 @@ src/api/queue.rs    bounded per-engine slots: full ⇒ 429 + Retry-After, never 
 src/engines/        engine seam: `Engines::convert` dispatches on the route, `501` otherwise
 src/engines/office.rs       built-in OOXML → PDF via office2pdf (docx/xlsx/pptx)
 src/engines/libreoffice.rs  soffice subprocess when configured: throwaway profile, timeout, kill_on_drop
+src/engines/pdf.rs          lopdf engine: implemented PDF routes, page assembly, attachments, text
+src/engines/pdf/pages.rs    Gotenberg-compatible page selection grammar + typed errors
 tests/engines.rs    LibreOffice via a fake `soffice` script, queue, archives, allow/deny lists
+tests/pdf.rs        PDF engine routes through Router::oneshot (synthetic PDFs, no fixture)
 tests/http.rs       contract tests through Router::oneshot (no server, no port)
 tests/shutdown.rs   spawns the real binary: env precedence, SIGTERM exit 0
 deploy/             Dockerfile (scratch) + compose.yaml
@@ -85,11 +90,12 @@ docs/reference/     vendored Gotenberg 9 OpenAPI, source of truth for the surfac
 - Edition 2024, `axum` + `tokio`. Two dependency gotchas: `axum` needs its `multipart` feature, and
   `reqwest` 0.13 uses feature `rustls` (0.12's `rustls-tls` does not exist). `sentry` and
   `sentry-tracing` are real dependencies (DSN from `SENTRY_DSN`/`--sentry-dsn`, never in the repo);
-  `lopdf` and `chromiumoxide` are the documented plan in `docs/06` but are **not dependencies yet**. A
-  new dependency gets one line in `docs/06` saying why the existing crates cannot do the job.
+  `lopdf` is now a real dependency for the partial PDF engine; `chromiumoxide` is still the documented
+  plan in `docs/06` but is **not a dependency yet**. A new dependency gets one line in `docs/06` saying
+  why the existing crates cannot do the job.
 - No `unwrap`/`expect`/`unreachable!`/`panic!` on the request path: every failure is a typed `Error`
   mapped to a status code. Panics are caught by `CatchPanicLayer` and become `500`.
-- CPU-bound work (ZIP now, PDF later) runs in `spawn_blocking`, never on the async reactor.
+- CPU-bound work (ZIP, PDF) runs in `spawn_blocking`, never on the async reactor.
 - Config: clap `env` is deliberately **not** used — clap would let the flag win, while Gotenberg (and
   this project) let the environment override it. Every new flag needs a line in `Config::apply_env()`
   using the same parser as the flag. `tests/shutdown.rs` proves the precedence on the real binary.
@@ -112,11 +118,12 @@ docs/reference/     vendored Gotenberg 9 OpenAPI, source of truth for the surfac
   `Gotenberg-File-Order`, `Gotenberg-File-Order-Applied`, `Gotenberg-Output-Filename`.
 - `/`, `/health` and `/version` stay public when auth is on, and `Gotenberg-Version` is omitted from
   `401`/`404`/`405` in that case. Both are deliberate, not bugs.
-- `/health` reports the engines as `not-implemented` and `Gotenberg-Queue-Time` is `0`: both are true
-  today. Do not make them look ready.
+- `/health` reports `pdf` as `lopdf (partial)` and `obscura` as `not-implemented`, and
+  `Gotenberg-Queue-Time` is `0`: keep those truthful, do not make them look ready.
 - Page numbering: split is zero-based (`<name>_0.pdf`), render is one-based (`<name>_1.png`).
-- `501` on every conversion, the `problem+json` default, upload-order files and no Chromium are the
-  documented deviations at the end of `docs/02`. Changing one means changing that table.
+- Implemented PDF routes return `200`; unbuilt engines, routes and documented options stay typed
+  `501`. The `problem+json` default, upload-order files and no Chromium are the documented
+  deviations at the end of `docs/02`. Changing one means changing that table.
 
 ## Security invariants (never relax silently)
 
@@ -145,6 +152,8 @@ docs/reference/     vendored Gotenberg 9 OpenAPI, source of truth for the surfac
 - LibreOffice is tested through a fake `soffice` shell script passed with `--libreoffice-bin`
   (`tests/engines.rs`): never require the real binary, and never claim the image has it. The built-in
   `office2pdf` path is tested with a DOCX assembled in the test (no fixture, no network).
+- PDF routes are tested with synthetic PDFs built by `lopdf` in `tests/pdf.rs` (no fixture, no
+  network); page grammar cases live in `src/engines/pdf/pages.rs`.
 - A behaviour change without a test is an incomplete change.
 
 ## Packaging
@@ -165,15 +174,17 @@ docs/reference/     vendored Gotenberg 9 OpenAPI, source of truth for the surfac
 
 ## Task tracking — Kanéo MCP
 
-Work is tracked in Kanéo, not in TODO comments. The `kaneo` MCP server is configured in the agent
-harness (OAuth, one-time `mcp({ action: "auth-start", server: "kaneo" })` if the session expires).
-Kanéo tasks are synced to GitHub issues: a comment posted on a task shows up on its issue through a
-bot, so write it once in Kanéo and do not duplicate it by hand.
+Work is tracked in Kanéo, not in TODO comments. The `kaneo` MCP server
+(remote `https://kaneo.t2ol.org/api/mcp`, OAuth) is configured in the agent harness; if the session
+expires, re-authenticate with `mcp({ action: "auth-start", server: "kaneo" })`. Tools are named
+`kaneo_<tool>` (e.g. `kaneo_list_tasks`, `kaneo_create_task`, `kaneo_update_task_status`). Kanéo tasks
+are synced to GitHub issues: a comment posted on a task shows up on its issue through a bot, so write
+it once in Kanéo and do not duplicate it by hand.
 
 | Thing | Value |
 |---|---|
-| Project | `gotenberg rs` — `g6xaqpjmeklcgb3d6s501c5h` |
-| Workspace | `GAiYlKA3Nr2yEh3Ea40IY0f0tvK4rjQ0` |
+| Project | `gotenberg rs` — `projectId` `g6xaqpjmeklcgb3d6s501c5h` |
+| Workspace | `workspaceId` `GAiYlKA3Nr2yEh3Ea40IY0f0tvK4rjQ0` |
 | Statuses (`status`) | `to-do`, `in-progress`, `in-review`, `done` |
 | Priorities | `no-priority`, `low`, `medium`, `high`, `urgent` |
 
@@ -200,8 +211,10 @@ Workflow:
    Do not move a parent to `in-progress` while its subtasks are untouched.
 3. Subtasks are created with `kaneo_create_task_relation({ sourceTaskId: <parent>,
    targetTaskId: <child>, relationType: "subtask" })` — `sourceTaskId` is the **parent**.
-4. When the work is merged, set the subtask to `done` and leave a comment with
-   `kaneo_create_task_comment({ taskId, content })`: what changed, which files, which test proves it.
+4. Every completed task must be committed and pushed to the `main` branch on GitHub
+   (`git push origin main`); a task is not done until that push succeeds. Then set the subtask to
+   `done` and leave a comment with `kaneo_create_task_comment({ taskId, content })`: what changed,
+   which files, which test proves it.
 5. A new gap discovered mid-work ⇒ create the task first (parent + subtask), then fix it.
    Descriptions cite the `docs/` section they come from.
 6. Do not invent statuses, priorities or labels outside the lists above.

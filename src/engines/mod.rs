@@ -6,6 +6,7 @@
 
 pub mod libreoffice;
 pub mod office;
+pub mod pdf;
 
 use std::path::PathBuf;
 
@@ -137,6 +138,7 @@ impl Engines {
                 Some(engine) => engine.convert(job, config).await,
                 None => self.office.convert(job, config).await,
             },
+            path if path.starts_with("/forms/pdf/") => pdf::convert(job, config).await,
             other => Err(Error::Unimplemented(format!(
                 "{other} is part of the Gotenberg 9 contract, but its engine is not implemented \
                  in gotenberg-rs {}: no conversion was attempted",

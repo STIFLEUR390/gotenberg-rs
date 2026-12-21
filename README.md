@@ -5,11 +5,13 @@ A document-to-PDF engine written in Rust, with an HTTP API compatible with
 
 One static binary. No Docker required. No Go toolchain. No `chromedp` pin.
 
-> **Status: HTTP skeleton, no engine yet.** The routes, the multipart contract, the error model,
-> authentication, `downloadFrom`, the output rules and the server lifecycle work and are tested.
-> Every conversion answers `501` with a typed problem document, because the PDF engine, the
-> renderer and the LibreOffice driver are not written. [`docs/07-parity-and-roadmap.md`](docs/07-parity-and-roadmap.md)
-> is the exact inventory, and the README below only describes what runs today.
+> **Status: partial PDF engine, HTTP socle and Office in-process.** The routes, the multipart
+> contract, the error model, authentication, `downloadFrom`, the output rules and the server
+> lifecycle work and are tested. `lopdf` handles a first set of PDF routes (pages, attachments,
+> bookmarks, text extraction); the remaining PDF operations, the Obscura renderer and unimplemented
+> documented options answer `501` with a typed problem document.
+> [`docs/07-parity-and-roadmap.md`](docs/07-parity-and-roadmap.md) is the exact inventory, and the
+> README below only describes what runs today.
 
 ## What works today
 
@@ -26,17 +28,19 @@ One static binary. No Docker required. No Go toolchain. No `chromedp` pin.
 | Lifecycle | `--api-root-path`, environment overrides flags, SIGTERM/SIGINT drain bounded by `--api-shutdown-timeout` |
 | Telemetry | Sentry (Rustrak) when `SENTRY_DSN` is set: one event per reportable `5xx`, `WARN`/`ERROR` logs, panics — never `4xx`, `501`, bodies or headers |
 | Office | `/forms/libreoffice/convert` uses `soffice` when it is found (`--libreoffice-bin` or `PATH`); otherwise the built-in `office2pdf` engine converts `.docx`/`.xlsx`/`.pptx` in-process. ODF and legacy formats without `soffice` answer `501`, naming LibreOffice |
+| PDF (partial) | `merge`, `split`, `select`, `delete`, `rotate`, `flatten-form`, `attach`, `set-bookmarks`, `extract-text`, `extract-attachments` with `lopdf`; page grammar (`all`, ranges, `odd`/`even`/`last`, `!`, JSON list) |
 | Queues | per-engine slots (`--libreoffice-max-queue-size`), `429` + `Retry-After: 1` when full, never a silent wait |
 | Archives | `archives` ZIPs are expanded under limits: 10 000 entries, ×20 expansion ratio, total ≤ body limit, one level, base names only |
 
-Every conversion (`/forms/pdf/*`, `/forms/chromium/*`, `/forms/libreoffice/convert`) answers:
+Unimplemented routes and options (`/forms/chromium/*` rendering, the remaining `/forms/pdf/*`
+operations, ODF without `soffice`, documented options not written yet) answer:
 
 ```
 HTTP/1.1 501 Not Implemented
 Content-Type: application/problem+json
 
 {"type":"https://gotenberg.rs/problems/unimplemented","title":"Not implemented","status":501,
- "detail":"/forms/pdf/merge is part of the Gotenberg 9 contract, but its engine is not implemented ..."}
+ "detail":"/forms/pdf/optimize is part of the Gotenberg 9 contract, but its engine is not implemented ..."}
 ```
 
 Nothing returns `200` for work it did not do.
@@ -119,7 +123,7 @@ execution path, one process, per-request budgets, real cancellation, and a rende
 
 | | Gotenberg 9 | gotenberg-rs |
 |---|---|---|
-| PDF engine | `litho` (Go) | `lopdf` (Rust), fuzzed — *not written yet* |
+| PDF engine | `litho` (Go) | `lopdf` (Rust), partial: pages, attachments, bookmarks, text — *remaining operations not written yet* |
 | HTML engine | Chromium only, ~300 MB | **Obscura only** (~70 MB): no Chromium binary, flag or fallback, ever — *not written yet* |
 | Office engine | LibreOffice + LibreOfficeKit, always on | `soffice` subprocess, optional, `404` when absent — *not written yet* |
 | Binary | Go + external engines | one static musl binary |

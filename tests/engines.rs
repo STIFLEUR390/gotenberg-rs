@@ -399,7 +399,7 @@ async fn health_reports_which_office_engine_serves_the_route() {
     assert_eq!(status, StatusCode::OK);
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(json["details"]["engines"]["libreoffice"], "libreoffice");
-    assert_eq!(json["details"]["engines"]["pdf"], "not-implemented");
+    assert_eq!(json["details"]["engines"]["pdf"], "lopdf (partial)");
 
     // Without soffice the built-in engine carries the route, and says so.
     let (_, _, body) = send(
